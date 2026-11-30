@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "code-graph": {
+      "command": "/absolute/path/to/code-graph/.venv/bin/code-graph",
+      "args": ["--root", "/absolute/path/to/target-project", "serve"]
+    }
+  }
+}

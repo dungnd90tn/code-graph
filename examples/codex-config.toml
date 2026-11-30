@@ -1,0 +1,4 @@
+# Merge this table into your Codex config.toml. Use paths on your machine.
+[mcp_servers.code-graph]
+command = "/absolute/path/to/code-graph/.venv/bin/code-graph"
+args = ["--root", "/absolute/path/to/target-project", "serve"]

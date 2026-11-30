@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "include": ["src", "services", "docs", "tests"],
+  "frontend": ["src/ui", "services/web"],
+  "exclude": ["**/*.min.js", "**/*.Designer.cs", "**/generated/**"],
+  "cache_directory": ".code-graph",
+  "max_file_bytes": 2000000
+}

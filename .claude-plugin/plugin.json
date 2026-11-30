@@ -1,0 +1,5 @@
+{
+  "name": "code-graph",
+  "version": "0.1.0",
+  "description": "Build local source maps and retrieve budgeted, source-cited context via MCP."
+}

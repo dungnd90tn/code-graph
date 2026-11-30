@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "code-graph": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/code_graph.py", "--root", "${CLAUDE_PROJECT_DIR}", "serve"]
+    }
+  }
+}
