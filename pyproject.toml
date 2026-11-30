@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "code-graph-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local source maps and budgeted evidence retrieval for AI agents over MCP"
 readme = "README.md"
 license = "MIT"

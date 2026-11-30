@@ -1,5 +1,7 @@
 # Code Graph
 
+![Code Graph — bản đồ source và context có trích dẫn cho AI agent](docs/assets/code-graph-hero.svg)
+
 Plugin open source giúp AI agent dựng bản đồ source code và lấy context theo đúng symbol, quan hệ và phạm vi cần thiết. Chạy local bằng SQLite/FTS5, cung cấp CLI, MCP server và skill cho agent. Giấy phép MIT.
 
 [Tài liệu đầy đủ bằng tiếng Anh](README.md) · [Kiến trúc](docs/architecture.md) · [Kết nối agent](docs/integrations.md)
@@ -26,6 +28,8 @@ code-graph --root /duong/dan/project serve
 
 Dùng cấu hình MCP JSON trong [hướng dẫn kết nối](docs/integrations.md), hoặc [ví dụ TOML cho Codex](examples/codex-config.toml). Claude Code có thể tải repo này như plugin bằng `claude --plugin-dir /duong/dan/code-graph`, chạy trong project cần lập bản đồ.
 
+![Minh họa truy vấn symbol, trích dẫn source và quan hệ chưa phân giải rõ](docs/assets/evidence-workflow.svg)
+
 Quy trình agent: `graph_status` → `graph_build` nếu cần → `graph_search` → `graph_context` → `graph_read` để đọc sâu. `graph_map` xem kiến trúc; `graph_path` lần theo đường liên hệ giữa các symbol.
 
 Context ưu tiên kết quả khớp, quan hệ gần, symbol local và source không trùng dòng. Có thể lọc corpus, thư mục, loại declaration và hướng quan hệ. `max_bytes` giới hạn cứng JSON payload; `budget_tokens` chỉ ước lượng bằng số byte UTF-8 chia 4, không phải đếm token chính xác theo từng model.
@@ -36,7 +40,36 @@ Python dùng AST; C#, JS/JSX, TS/TSX dùng tree-sitter. Có tài liệu theo sec
 
 Các cạnh là bằng chứng cú pháp; không khẳng định runtime dispatch, DI, route HTTP hay message flow. Khi kết quả bị cắt, agent phải thu hẹp query hoặc đọc tiếp. Không tìm thấy bằng truy vấn lexical chưa đủ để kết luận source không có chức năng đó.
 
-Cache đặt trong `.code-graph/` của project đích. Thêm thư mục này vào `.gitignore` của project đó. Build lỗi không thay generation đang dùng; query từ chối cache stale. Phiên bản đầu rebuild toàn bộ và giữ các generation đã publish; chưa có incremental parsing, watcher hay tự động dọn cache.
+## Incremental build, watcher và retention
+
+![Kiến trúc: parse file thay đổi, tái dùng file không đổi, resolve toàn cục và xuất context theo ngân sách](docs/assets/architecture.svg)
+
+Build chỉ parse lại file thêm/sửa, tái dùng fragment của file không đổi và phân giải lại toàn bộ quan hệ. Khi thêm/xóa declaration, các cạnh của file không đổi vẫn cập nhật đúng. Build không có thay đổi giữ nguyên generation. Kết quả có `parsed_files`, `reused_files`, `removed_files`; `build --full` buộc parse toàn bộ. Snapshot SQLite vẫn được xuất bản đầy đủ sau mỗi thay đổi.
+
+```sh
+code-graph --root /duong/dan/project build
+code-graph --root /duong/dan/project build --full
+code-graph --root /duong/dan/project watch --interval 1 --debounce 0.5
+code-graph --root /duong/dan/project cache status
+code-graph --root /duong/dan/project cache pin current --reason "Giữ bằng chứng review"
+code-graph --root /duong/dan/project cache prune --keep 2
+code-graph --root /duong/dan/project cache prune --keep 2 --apply
+```
+
+Watcher chạy foreground, gộp các chỉnh sửa liên tiếp bằng debounce và phát JSON event. Build lỗi giữ nguyên snapshot cũ; watcher phục hồi khi source được sửa, tự thử lại khi gặp lỗi scan/lock tạm thời. Dừng bằng Ctrl+C, hoặc dùng `watch --once` để kiểm tra/build một lần.
+
+Cache nằm trong `.code-graph/` của project đích; thêm thư mục này vào `.gitignore`. Mặc định tự dọn sau build thành công, giữ current và một bản backup do cùng cache manager tạo. Pin, reader lease, tuổi tối thiểu, file lạ và generation legacy/foreign đều được bảo vệ. `cache prune` chỉ xem trước; `--apply` mới xóa các bản đủ điều kiện. Có thể tắt tự dọn bằng `cache config --auto-prune off`. Reader SQLite ngoài plugin cần tự phối hợp vì không giữ lease của plugin.
+
+## Benchmark có thể chạy lại
+
+![Benchmark thực đo trên 1.000 file Python tổng hợp: full, no-change, incremental và forced full build](docs/assets/benchmark.svg)
+
+[Dữ liệu đo](docs/assets/benchmark.json) và script tái tạo biểu đồ được lưu cùng repo. Đây là fixture tổng hợp, thời gian phụ thuộc máy; không phải đánh giá độ chính xác của LLM hay khẳng định mức tiết kiệm token cho mọi project.
+
+```sh
+python scripts/benchmark.py --files 1000 --output /tmp/benchmark.json
+python scripts/render_benchmark.py /tmp/benchmark.json /tmp/benchmark.svg
+```
 
 ## Đóng góp
 

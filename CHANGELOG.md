@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.2.0 — 2026-11-30
+
+- Reuse compressed per-file extraction fragments when source, corpus and parser identity match; resolve all syntax relationships again against the current declarations. Report parsed/reused/removed counts and preserve the generation on unchanged builds.
+- Add `build --full` and MCP `graph_build`'s `full` argument. Schema 1 caches migrate on rebuild; schema 2 stores reusable extraction fragments.
+- Add foreground `watch` with polling, debounce, JSON events, syntax-error recovery and transient scan/lock retry.
+- Add manager-owned automatic retention (current plus latest backup by default), pin/unpin, minimum age, configurable policy and dry-run/apply pruning. Protect plugin readers, unknown files and legacy/foreign generations.
+- Add original accessible SVG branding, architecture and source-evidence graphics in both READMEs; add reproducible measured benchmark JSON and SVG rendering.
+- Extend lifecycle, incremental equivalence, watcher and MCP regression tests; include Python 3.14 in the CI matrix.
+
+## 0.1.0 — 2026-11-30
+
+- Initial local SQLite/FTS5 code graph, AST/tree-sitter extraction, source fingerprints and atomic generation publication.
+- CLI, seven MCP tools, agent skill, bounded context/source retrieval and explicit ambiguous syntax candidates.
+- MIT license, English/Vietnamese documentation, integration examples, packaging and CI.

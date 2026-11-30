@@ -1,10 +1,12 @@
 # Code Graph
 
+![Code Graph: local source maps, syntax relationships and focused context for AI agents](docs/assets/code-graph-hero.svg)
+
 Local source maps and focused code context for AI agents. Build once, locate symbols, follow syntax relationships, and retrieve source excerpts with an explicit response budget.
 
-**MCP server + CLI + agent skill.** No API key, embeddings service, graph server, compilation, or execution of project code. The base package uses Python's standard library and SQLite FTS5; optional tree-sitter grammars enable additional languages.
+**MCP server + CLI + agent skill + incremental builds.** No API key, embeddings service, graph server, compilation, or execution of project code. The base package uses Python's standard library and SQLite FTS5; optional tree-sitter grammars enable additional languages.
 
-[Tiếng Việt](README.vi.md) · [Architecture](docs/architecture.md) · [Agent integrations](docs/integrations.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Tiếng Việt](README.vi.md) · [Architecture](docs/architecture.md) · [Agent integrations](docs/integrations.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ## Quick start
 
@@ -61,6 +63,8 @@ Run that command from the project you want to index, in an environment where `py
 
 ## Agent workflow
 
+![An illustrative symbol graph with source citations, explicit ambiguous targets and the agent workflow](docs/assets/evidence-workflow.svg)
+
 | Tool | Purpose |
 | --- | --- |
 | `graph_status` | Check presence, freshness, and extraction coverage |
@@ -101,6 +105,12 @@ Example `graph_context` arguments:
 
 This is a deterministic retrieval policy, not a claim of mathematically optimal context or universal token savings. Measure on your own workloads with [the reproducible benchmark](scripts/benchmark.py).
 
+## How it works
+
+![Code Graph pipeline: source fingerprints, incremental extraction, global resolution, SQLite, ranked retrieval and bounded source evidence](docs/assets/architecture.svg)
+
+Only changed files are parsed again. Unchanged declaration and reference fragments are reused, then all relationships are resolved against the current source set. Each successful build still publishes one complete SQLite snapshot, so an added declaration can resolve a call in an unchanged file without leaving stale edges behind.
+
 ## Language coverage
 
 | Input | Indexed evidence |
@@ -127,9 +137,47 @@ Edit the generated `code-graph.json`; see [the example](examples/code-graph.json
 
 In Git checkouts, discovery includes tracked and unignored untracked files. Tracked ignored files remain eligible. Outside Git, directory walking applies the plugin's exclusions; it does not parse `.gitignore`. Symlinks and symlinked ancestors are excluded. Default maximum file size is 2 MB. Source contents are hashed, so additions, deletions, edits, scope changes, and engine changes invalidate the cache.
 
-Each build writes `.code-graph/gen-*/graph.sqlite` and switches `current.json` atomically only after extraction, integrity checks, and a second source fingerprint agree. Failed builds preserve the active generation. Queries pin a generation with a reader lease and refuse stale graphs. Concurrent builds are rejected with a retry instruction. Every query verifies current source hashes; this costs O(total indexed bytes), favoring correctness over sub-millisecond latency on large repositories.
+Each changed build writes `.code-graph/gen-*/graph.sqlite` and switches `current.json` atomically only after extraction, integrity checks, and a second source fingerprint agree. Failed builds preserve the active generation. Queries pin a generation with a reader lease and refuse stale graphs. Concurrent builds are rejected with a retry instruction. Every query verifies current source hashes; this costs O(total indexed bytes), favoring correctness over sub-millisecond latency on large repositories.
 
-Add `.code-graph/` to the **target project's** `.gitignore`. Cache contents include symbol names, document vocabulary, signatures, and snippets of docstrings; keep them local. The engine performs no network calls. `code-graph cache` inspects retained generations. Published generations are retained in v0.1; no automatic destructive cleanup is implemented. Stop servers/builds before manually clearing a derived cache. The engine does full extraction on rebuild; incremental parsing and background watching are future work.
+Add `.code-graph/` to the **target project's** `.gitignore`. Cache contents include symbol names, document vocabulary, signatures, docstrings, and compressed per-file extraction fragments; keep them local. The engine performs no network calls.
+
+## Incremental builds and watching
+
+```sh
+code-graph --root /path/to/project build
+code-graph --root /path/to/project build --full
+code-graph --root /path/to/project watch --interval 1 --debounce 0.5
+```
+
+Normal builds reuse unchanged file fragments when content, corpus and parser identity agree. Added/modified files are extracted, removed files disappear, and syntax candidates are resolved globally again. `parsed_files`, `reused_files`, and `removed_files` expose the actual work. An entirely unchanged build reuses the current generation. `--full` bypasses reuse; schema 1 caches migrate automatically on the next build.
+
+`watch` is a foreground polling process with debouncing, not an installed daemon. It emits JSON events (`built`, `unchanged`, `build_error`, `scan_error`), retains the last published snapshot on errors, and recovers after source edits. Transient scan/build-lock failures are retried. Stop with Ctrl+C; use `watch --once` for one check/build. Source bytes are still hashed and changed snapshots rewrite the full SQLite graph; incremental extraction is not an incremental database write.
+
+## Cache lifecycle
+
+The default policy retains **current + the latest managed backup** (`keep=2`), with automatic pruning after a successful changed build. Pin evidence you need to preserve, or disable automatic cleanup:
+
+```sh
+code-graph --root /path/to/project cache status
+code-graph --root /path/to/project cache config --keep 3 --auto-prune off
+code-graph --root /path/to/project cache pin current --reason "Review evidence"
+code-graph --root /path/to/project cache prune --keep 2
+code-graph --root /path/to/project cache prune --keep 2 --apply
+code-graph --root /path/to/project cache unpin gen-0123456789abcdef0123456789abcdef
+```
+
+`cache prune` previews by default; `--apply` performs eligible deletions after rechecking the cache. Retention protects the current generation, configured backups, pins, minimum age, and plugin readers holding leases. Cleanup serializes with builds, verifies retained databases before deleting, and preserves generations containing unknown/unsafe files. Legacy v0.1/unmarked and foreign-manager generations are never silently adopted or pruned. Lease files remain stable. Configure `--min-age-seconds 3600` to keep recently published generations longer. Retention settings do not invalidate the source graph. Direct SQLite readers outside the plugin must coordinate separately; they do not hold its leases.
+
+## Reproducible performance sample
+
+![Measured synthetic benchmark: full build, unchanged build, one-file incremental build and forced full rebuild](docs/assets/benchmark.svg)
+
+This sample comes from [the committed measurement data](docs/assets/benchmark.json), generated from 1,000 synthetic Python service files. Timings depend on the machine and cache state. The whole-repository byte comparison is a retrieval baseline, not a tokenizer or LLM task-accuracy result.
+
+```sh
+python scripts/benchmark.py --files 1000 --output /tmp/code-graph-benchmark.json
+python scripts/render_benchmark.py /tmp/code-graph-benchmark.json /tmp/code-graph-benchmark.svg
+```
 
 ## Development
 
@@ -140,4 +188,4 @@ python scripts/benchmark.py --files 200
 python -m pip wheel --no-deps . --wheel-dir dist
 ```
 
-Tests cover AST and tree-sitter extraction, ambiguous resolution, byte budgets and Unicode, source freshness, publication failures/concurrent edits, reader continuity, scope/symlink handling, and a real MCP subprocess exchange. CI runs on Linux and macOS. See [contributing](CONTRIBUTING.md) for extension points and release steps.
+Tests cover AST/tree-sitter extraction, incremental/full graph equivalence, changing global resolution, watcher recovery/debounce, retention and reader leases, ambiguous targets, Unicode byte budgets, source freshness, concurrent edits, scope/symlink handling, and a real MCP subprocess exchange. CI runs on Linux and macOS. See [contributing](CONTRIBUTING.md) for extension points and release steps.

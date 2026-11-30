@@ -98,7 +98,7 @@ class RepositoryCase(unittest.TestCase):
             self.write('app.py', 'def edited(): pass\n')
         with patch('code_graph.project.storage.create', side_effect=mutate):
             with self.assertRaisesRegex(ValueError, 'changed during build'):
-                self.service.build()
+                self.service.build(full=True)
         self.assertEqual((self.repo.cache_root() / 'current.json').read_bytes(), pointer)
 
     def test_old_reader_survives_publication(self):

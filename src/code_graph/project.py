@@ -1,12 +1,16 @@
 """Repository discovery and generation publication, independent of agent clients."""
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 import hashlib
 import json
+import importlib.metadata
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
+import sys
+import time
 
 from . import cache, metadata, storage
 from .extract import CODE_SUFFIXES, DOC_SUFFIXES, Extractor
@@ -172,48 +176,150 @@ class Repository:
             return {'state': 'MISSING', 'next': 'graph_build'}
         with self.graph(fresh=False) as (graph, generation):
             return {**self.freshness(graph), 'generation': generation.name, **graph.overview(),
-                    'coverage': graph.manifest['coverage'], 'built_at': graph.manifest['built_at']}
+                    'coverage': graph.manifest['coverage'], 'built_at': graph.manifest['built_at'],
+                    'schema_version': graph.version, 'build': graph.manifest.get('build', {})}
 
-    def build(self):
+    def extraction_digest(self):
+        """Separate parser identity from retrieval/CLI edits for safe fragment reuse."""
+        engine = hashlib.sha256()
+        for name in ('extract.py', 'metadata.py'):
+            engine.update(Path(__file__).with_name(name).read_bytes())
+        engine.update(f'python-{sys.version_info.major}.{sys.version_info.minor}'.encode())
+        for package in ('tree-sitter', 'tree-sitter-c-sharp', 'tree-sitter-javascript', 'tree-sitter-typescript'):
+            try:
+                version = importlib.metadata.version(package)
+            except importlib.metadata.PackageNotFoundError:
+                version = 'unavailable'
+            engine.update(f'{package}={version}'.encode())
+        return engine.hexdigest()
+
+    def build(self, full=False):
+        if type(full) is not bool:
+            raise ValueError('full must be boolean')
+        result = self._build(full)
         root = self.cache_root()
-        with cache.staging(root) as generation:
+        if cache.policy(root)['auto_prune'] and not result.get('unchanged'):
+            try:
+                retention = cache.prune(root, apply=True)
+                result['retention'] = {'deleted': retention['deleted'], 'freed_bytes': retention['freed_bytes']}
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                result['retention'] = {'deferred': str(exc)}
+        return result
+
+    def _build(self, full):
+        root = self.cache_root()
+        with cache.staging(root) as generation, ExitStack() as readers:
             paths, discovery = self.source_paths()
             stamp = self.engine_digest()
+            parse_stamp = self.extraction_digest()
             fingerprints = self.fingerprints(paths)
+            previous = None
+            if not full and (root / 'current.json').exists():
+                try:
+                    previous, previous_generation = readers.enter_context(self.graph(fresh=False))
+                    if previous.db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                        previous = None
+                except (ValueError, OSError, sqlite3.Error):
+                    previous = None
+            if previous is not None and previous.version == storage.SCHEMA and fingerprints == previous.manifest['files'] and stamp == previous.manifest['engine_sha256'] and parse_stamp == previous.manifest.get('extraction_sha256'):
+                return {'state': 'FRESH', 'generation': previous_generation.name, 'unchanged': True,
+                        'files': len(paths) - len(previous.manifest['coverage']['skipped']),
+                        'nodes': previous.overview()['nodes'], 'edges': previous.overview()['edges'],
+                        'bytes': (previous_generation / 'graph.sqlite').stat().st_size,
+                        'parsed_files': 0, 'reused_files': previous.db.execute('SELECT count(*) FROM extraction_cache').fetchone()[0],
+                        'removed_files': 0, 'coverage': previous.manifest['coverage']}
             extractor = Extractor()
+            extractions = {}
             skipped, file_level, sources = [], [], []
+            parsed_count = reused_count = 0
             parsed = {'.py', '.cs', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.sql'}
+            configuration = self.config()
             for file in paths:
                 data = self.safe_path(file).read_bytes()
                 if digest(data) != fingerprints[file]:
                     raise ValueError(f'Source changed during extraction: {file}; retry build')
-                if len(data) > self.config()['max_file_bytes']:
-                    skipped.append({'file': file, 'reason': 'max_file_bytes'}); continue
+                if len(data) > configuration['max_file_bytes']:
+                    skipped.append({'file': file, 'reason': 'max_file_bytes'})
+                    continue
                 corpus = self.corpus(file)
-                if corpus == 'documentation':
-                    metadata.document(extractor, file, data.decode('utf-8-sig', errors='replace'))
+                fragment = previous.extraction(file, fingerprints[file], parse_stamp) if previous is not None else None
+                if fragment is not None and fragment['corpus'] == corpus:
+                    extractor.nodes.extend(fragment['nodes'])
+                    extractor.edges.extend(fragment['edges'])
+                    extractor.pending.extend(fragment['pending'])
+                    reused_count += 1
                 else:
-                    extractor.file(file, corpus, data)
-                    if Path(file).suffix.lower() not in parsed:
-                        file_level.append(file)
-                    if file.endswith('.cs'):
-                        sources.append((file, data.decode('utf-8-sig', errors='replace')))
+                    node_start, edge_start, pending_start = len(extractor.nodes), len(extractor.edges), len(extractor.pending)
+                    if corpus == 'documentation':
+                        metadata.document(extractor, file, data.decode('utf-8-sig', errors='replace'))
+                    else:
+                        extractor.file(file, corpus, data)
+                    fragment = {'corpus': corpus, 'nodes': extractor.nodes[node_start:],
+                                'edges': extractor.edges[edge_start:], 'pending': extractor.pending[pending_start:]}
+                    parsed_count += 1
+                extractions[file] = {'sha256': fingerprints[file], 'engine': parse_stamp, 'fragment': fragment}
+                if corpus != 'documentation' and Path(file).suffix.lower() not in parsed:
+                    file_level.append(file)
+                if file.endswith('.cs'):
+                    sources.append((file, data.decode('utf-8-sig', errors='replace')))
             if extractor.diagnostics:
                 raise ValueError('Extraction failed; previous generation preserved. ' + storage.compact(extractor.diagnostics[:20]))
             nodes, edges = extractor.finish()
             metadata.enrich_models(nodes, edges, sources)
-            manifest = {'files': fingerprints, 'engine_sha256': stamp,
+            removed = len(previous.manifest['files'].keys() - fingerprints.keys()) if previous else 0
+            manifest = {'files': fingerprints, 'engine_sha256': stamp, 'extraction_sha256': parse_stamp,
                         'built_at': datetime.now(timezone.utc).isoformat(),
+                        'build': {'parsed_files': parsed_count, 'reused_files': reused_count, 'removed_files': removed},
                         'coverage': {'discovery': discovery, 'skipped': skipped, 'file_level': file_level,
                                      'resolution': 'syntax candidates; not compiler or runtime proof'}}
-            storage.create(generation / 'graph.sqlite', nodes, edges, manifest)
+            storage.create(generation / 'graph.sqlite', nodes, edges, manifest, extractions)
             after, _ = self.source_paths()
-            if paths != after or fingerprints != self.fingerprints(after) or stamp != self.engine_digest():
+            if paths != after or fingerprints != self.fingerprints(after) or stamp != self.engine_digest() or parse_stamp != self.extraction_digest():
                 raise ValueError('Sources/configuration changed during build; previous generation preserved. Retry build.')
             cache.publish(root, generation)
-            return {'state': 'FRESH', 'generation': generation.name, 'files': len(paths) - len(skipped),
-                    'nodes': len(nodes), 'edges': len(edges), 'bytes': (generation / 'graph.sqlite').stat().st_size,
+            return {'state': 'FRESH', 'generation': generation.name, 'unchanged': False,
+                    'files': len(paths) - len(skipped), 'nodes': len(nodes), 'edges': len(edges),
+                    'bytes': (generation / 'graph.sqlite').stat().st_size,
+                    'parsed_files': parsed_count, 'reused_files': reused_count, 'removed_files': removed,
                     'coverage': manifest['coverage']}
+
+    def watch(self, interval=1.0, debounce=0.5, max_cycles=None):
+        """Poll source content, debounce edits, and publish only coherent generations."""
+        import math
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not math.isfinite(interval) or interval < 0.05:
+            raise ValueError('interval must be a finite number >= 0.05 seconds')
+        if isinstance(debounce, bool) or not isinstance(debounce, (int, float)) or not math.isfinite(debounce) or debounce < 0:
+            raise ValueError('debounce must be a finite nonnegative number')
+        if max_cycles is not None and (type(max_cycles) is not int or max_cycles < 1):
+            raise ValueError('max_cycles must be a positive integer')
+        previous = pending = None
+        stable_since = time.monotonic()
+        cycles = 0
+        while max_cycles is None or cycles < max_cycles:
+            try:
+                paths, _ = self.source_paths()
+                snapshot = (self.engine_digest(), self.extraction_digest(), self.fingerprints(paths))
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                yield {'event': 'scan_error', 'error': str(exc), 'previous_generation_preserved': True}
+                cycles += 1
+                if max_cycles is None or cycles < max_cycles:
+                    time.sleep(interval)
+                continue
+            if snapshot != pending:
+                pending, stable_since = snapshot, time.monotonic()
+            if snapshot != previous and (previous is None or time.monotonic() - stable_since >= debounce):
+                try:
+                    result = self.build()
+                    yield {'event': 'unchanged' if result.get('unchanged') else 'built', **result}
+                    previous = snapshot
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    yield {'event': 'build_error', 'error': str(exc), 'previous_generation_preserved': True}
+                    # Invalid syntax waits for edits; transient locks and concurrent saves retry.
+                    if str(exc).startswith('Extraction failed;'):
+                        previous = snapshot
+            cycles += 1
+            if max_cycles is None or cycles < max_cycles:
+                time.sleep(interval)
 
     def source(self, graph, file, start, end):
         expected = graph.manifest['files'].get(file)

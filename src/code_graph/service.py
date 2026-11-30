@@ -85,8 +85,8 @@ class Service:
                 result[key + '_count'] = len(result[key]); result[key] = result[key][:20]
         return result
 
-    def build(self):
-        result = self.repository.build()
+    def build(self, full=False):
+        result = self.repository.build(full=full)
         result['coverage'] = coverage_summary(result['coverage'])
         return result
 

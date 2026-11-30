@@ -52,6 +52,16 @@ class McpTests(unittest.TestCase):
         self.assertTrue(result['isError'])
         self.assertIn('Graph missing', result['content'][0]['text'])
 
+    def test_build_exposes_incremental_and_full_modes(self):
+        first = json.loads(self.call('graph_build')['result']['content'][0]['text'])
+        unchanged = json.loads(self.call('graph_build')['result']['content'][0]['text'])
+        forced = json.loads(self.call('graph_build', {'full': True})['result']['content'][0]['text'])
+        self.assertEqual(first['parsed_files'], 1)
+        self.assertTrue(unchanged['unchanged'])
+        self.assertEqual(first['generation'], unchanged['generation'])
+        self.assertEqual(forced['parsed_files'], 1)
+        self.assertEqual(forced['reused_files'], 0)
+
     def test_no_response_for_notifications_and_invalid_json_recovers(self):
         stream = io.StringIO('not json\n' + json.dumps({'jsonrpc': '2.0', 'method': 'notifications/initialized'}) + '\n' + json.dumps(request('ping')) + '\n')
         out = io.StringIO()

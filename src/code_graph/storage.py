@@ -3,8 +3,9 @@ from collections import defaultdict
 import json
 import re
 import sqlite3
+import zlib
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 def compact(value):
@@ -17,7 +18,7 @@ def vocabulary(text):
     return " ".join(re.findall(r"[^\W_]+", text, re.UNICODE))
 
 
-def create(path, nodes, edges, manifest):
+def create(path, nodes, edges, manifest, extractions=None):
     db = sqlite3.connect(path)
     try:
         db.executescript('''
@@ -33,6 +34,8 @@ def create(path, nodes, edges, manifest):
             CREATE INDEX edges_source ON edges(source);
             CREATE INDEX edges_target ON edges(target);
             CREATE INDEX nodes_file ON nodes(file_id);
+            CREATE TABLE extraction_cache(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL,
+                engine TEXT NOT NULL, payload BLOB NOT NULL);
             CREATE VIRTUAL TABLE symbols USING fts5(label, path, vocabulary, tokenize='unicode61 remove_diacritics 2');
         ''')
         db.execute(f"PRAGMA user_version={SCHEMA}")
@@ -56,6 +59,10 @@ def create(path, nodes, edges, manifest):
                 edge.get("column"),
                 edge.get("resolution", "syntax"), compact(edge.get("candidates", []))))
         db.executemany("INSERT INTO manifest VALUES (?,?)", [(k, compact(v)) for k, v in manifest.items()])
+        db.executemany("INSERT INTO extraction_cache VALUES (?,?,?,?)", [
+            (file, record['sha256'], record['engine'], zlib.compress(compact(record['fragment']).encode('utf-8')))
+            for file, record in (extractions or {}).items()
+        ])
         db.execute("INSERT INTO symbols(symbols) VALUES ('optimize')")
         db.commit()
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -67,11 +74,26 @@ def create(path, nodes, edges, manifest):
 class Graph:
     def __init__(self, path):
         self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-        self.db.row_factory = sqlite3.Row
-        if self.db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA:
+        try:
+            self.db.row_factory = sqlite3.Row
+            self.version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if self.version not in {1, SCHEMA}:
+                raise ValueError("Unsupported cache schema; rebuild the graph")
+            self.manifest = {r[0]: json.loads(r[1]) for r in self.db.execute("SELECT key,value FROM manifest")}
+            if not {'files', 'coverage', 'engine_sha256', 'built_at'} <= self.manifest.keys():
+                raise ValueError('Incomplete graph manifest; rebuild the graph')
+            if self.version >= 2:
+                self.db.execute('SELECT path FROM extraction_cache LIMIT 0')
+        except BaseException:
             self.close()
-            raise ValueError("Unsupported cache schema; rebuild the graph")
-        self.manifest = {r[0]: json.loads(r[1]) for r in self.db.execute("SELECT key,value FROM manifest")}
+            raise
+
+    def extraction(self, file, sha256, engine):
+        if self.version < 2:
+            return None
+        row = self.db.execute('SELECT payload FROM extraction_cache WHERE path=? AND sha256=? AND engine=?',
+                              (file, sha256, engine)).fetchone()
+        return json.loads(zlib.decompress(row[0])) if row else None
 
     def close(self):
         self.db.close()

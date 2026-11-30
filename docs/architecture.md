@@ -16,10 +16,12 @@ flowchart LR
     Budget --> Clients[MCP agents / CLI]
 ```
 
+![Incremental build and retrieval architecture](assets/architecture.svg)
+
 ## Code organization
 
 - `project.py`: per-repository scope, Git/walk discovery, path checks, source/config/engine fingerprints, generation build and freshness.
-- `cache.py`: POSIX build/reader leases, staging lifetime and atomic pointer replacement. It deletes only staging created by the current failed operation; published generations are retained.
+- `cache.py`: POSIX build/reader leases, staging lifetime and atomic pointer replacement. It deletes its own failed staging data and applies conservative manager-owned retention after publication; current, pinned and leased generations are protected.
 - `extract.py`: declarations, source ranges, pending references and global candidate resolution. Python uses AST; configured additional languages use tree-sitter lazily.
 - `metadata.py`: document sections/vocabulary and basic, explicitly marked EF model hints.
 - `storage.py`: normalized files/nodes/edges, indexed endpoints, FTS vocabulary, ranking, traversal and shortest paths.
@@ -28,9 +30,25 @@ flowchart LR
 
 ## Storage
 
-Each generation contains one `graph.sqlite` database. File paths/corpora are normalized through integer file IDs; edge endpoint indexes avoid loading a complete JSON graph for traversal. Node metadata and ambiguous candidate IDs remain JSON fields. FTS5 stores label/path/vocabulary fields, including split camelCase and snake_case words. This v0.1 schema favors inspectability and extension over specialized binary compression. It differs from implementations that publish a separate database for each corpus; all corpora here share one atomic snapshot and may have cross-corpus syntax edges.
+Each generation contains one `graph.sqlite` database. File paths/corpora are normalized through integer file IDs; edge endpoint indexes avoid loading a complete JSON graph for traversal. Node metadata and ambiguous candidate IDs remain JSON fields. FTS5 stores label/path/vocabulary fields, including split camelCase and snake_case words. Schema 2 adds an `extraction_cache` table with zlib-compressed per-file declaration/edge/pending-reference fragments, keyed by source hash and parser identity. Schema 1 remains readable and migrates by rebuilding. The query graph favors inspectability over specialized binary compression. It differs from implementations that publish a separate database for each corpus; all corpora here share one atomic snapshot and may have cross-corpus syntax edges.
 
 The cache is derived data. Node IDs hash file, declaration kind, qualified name and source line; edits that move declarations can change IDs. IDs are suitable for navigation inside a generation, not permanent external references across refactors.
+
+## Incremental extraction
+
+The previous generation is leased during a rebuild. For each selected file, matching content hash, parser identity and corpus permit reusing its extraction fragment. Parser identity covers extraction/document code, Python AST version and installed grammar package versions. Added or changed files parse again; removed files are omitted. Candidate resolution runs over the combined current declarations and pending references, then EF hints are recomputed. Resolved/external edges from the previous graph are never reused blindly.
+
+A completely unchanged build preserves the existing generation. `--full` bypasses all fragment reuse. Every changed build still writes a complete SQLite database, checks integrity, and verifies source/configuration/parser identity again before publication. This optimizes parsing CPU, not all indexing or filesystem I/O.
+
+## Watcher
+
+`watch` polls source content and parser/engine identity at a configurable interval, debounces rapid edits, and emits JSON events. It builds immediately on startup if needed. Invalid syntax preserves the active generation and waits for another edit; transient scan and busy-lock errors retry. The watcher is foreground, exits on Ctrl+C, and installs no service. The same build lease coordinates multiple watcher/CLI/MCP processes.
+
+## Retention
+
+Each new managed generation has a marker recording its manager identity, state and publication time. Default retention keeps current and the latest managed backup. Cleanup takes the build lock and exclusive lifecycle lock, verifies retained database health, and removes only unprotected generations owned by this manager with recognized regular files. Active reader leases are tested nonblockingly; those generations remain intact. Pins, minimum age, unknown files, symlinks, legacy/unmarked and foreign-manager generations are preserved. Dry runs never delete; explicit CLI apply and post-publication automatic retention use the same checks. Cleanup failures are reported as deferred retention without undoing a published graph.
+
+Root manager/pin/retention metadata and stable lock inodes are kept outside generation directories. Direct SQLite connections that bypass the repository reader do not acquire plugin leases and need external coordination.
 
 ## Retrieval
 
@@ -48,6 +66,6 @@ Every query checks source hashes and SQLite health; reads check the requested fi
 
 ## Current tradeoffs
 
-Full source hashing on each request and full extraction on rebuild can be expensive in large monorepos. Published generations accumulate until the operator clears the derived cache while servers/builds are stopped. Other current boundaries: no compiler binding, embedding ranking, incremental parse cache, background watchers, package resolution, HTTP graph inference, binary documents, or automatic retention.
+Full source hashing on each request and full SQLite publication after a source change can be expensive in large monorepos. Extraction reuse reduces parse work, while the polling watcher also hashes source content. Legacy/pinned/active-reader generations can exceed the retention quota. Other current boundaries: no compiler binding, embedding ranking, installed background daemon, package resolution, HTTP graph inference, binary document parsing, or tokenizer-specific counters.
 
-Potential extensions should preserve source citations, explicit ambiguity, bounded output and refusal to silently publish incomplete extraction. Useful community work includes real-repository retrieval evaluations, new language adapters, incremental extraction, tokenizer-specific counters and lease-aware retention.
+Potential extensions should preserve source citations, explicit ambiguity, bounded output and refusal to silently publish incomplete extraction. Useful community work includes real-repository retrieval evaluations, new language adapters, incremental SQLite updates, filesystem event adapters, and tokenizer-specific counters.

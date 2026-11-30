@@ -22,7 +22,7 @@ The root `.claude-plugin/plugin.json`, `.mcp.json`, and `skills/code-graph/` for
 claude --plugin-dir /absolute/path/to/code-graph
 ```
 
-Start Claude in the target project and activate the Python environment containing the parser extras first. `.mcp.json` uses `python3`, `${CLAUDE_PLUGIN_ROOT}/scripts/code_graph.py`, and `${CLAUDE_PROJECT_DIR}` so the plugin source and target source are independent. This also works for a target different from the plugin checkout. Loading the plugin does not automatically build a graph; the agent uses `graph_build` when needed.
+Start Claude in the target project and activate the Python environment containing the parser extras first. `.mcp.json` uses `python3`, `${CLAUDE_PLUGIN_ROOT}/scripts/code_graph.py`, and `${CLAUDE_PROJECT_DIR}` so the plugin source and target source are independent. This also works for a target different from the plugin checkout. Loading the plugin does not automatically build a graph; the agent uses `graph_build` when needed. Normal builds reuse unchanged extraction fragments; `graph_build` accepts `full: true` to reparse everything. Run the CLI `watch` in a separate terminal to keep the shared cache updated while the MCP server serves queries.
 
 Reference: [official Claude plugin manifest reference](https://code.claude.com/docs/en/plugins-reference).
 

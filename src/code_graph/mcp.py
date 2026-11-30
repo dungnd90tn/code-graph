@@ -40,7 +40,8 @@ def tool(name, description, properties=None, required=None, read_only=True):
 
 TOOLS = [
     tool('graph_status', 'Check graph presence, source freshness, parse coverage and counts. Start here.'),
-    tool('graph_build', 'Build a repository-local SQLite graph. Required when missing/stale; preserves the previous generation if extraction fails.', read_only=False),
+    tool('graph_build', 'Incrementally build a repository-local SQLite graph; reuse unchanged file extractions and resolve relationships again. Preserves the previous generation on failure.',
+         {'full': field('boolean', 'Reparse every file instead of reusing extraction fragments.')}, read_only=False),
     tool('graph_map', 'Small architecture inventory: corpora, declaration kinds and files with the most symbols.', BUDGET),
     tool('graph_search', 'Find symbols and document sections without source bodies. Use exact node IDs for ambiguous names.', QUERY, ['query']),
     tool('graph_context', 'Retrieve ranked matches, nearby syntax relations and deduplicated source snippets under a byte budget. Truncated output never proves absence.', CONTEXT, ['query']),
