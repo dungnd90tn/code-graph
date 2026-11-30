@@ -1,0 +1,185 @@
+# Hướng dẫn truy vấn source code
+
+[English](querying.md) · [README tiếng Việt](../README.vi.md) · [Kết nối agent](integrations.md)
+
+Dùng `search` để tìm declaration, `context` để xem quan hệ và source,
+`read` để đọc chính xác một vùng code, `path` để tìm đường nối giữa hai symbol.
+Các tool MCP tương ứng là `graph_search`, `graph_context`, `graph_read`,
+`graph_path`. CLI trả JSON gọn; thêm `| python -m json.tool` nếu muốn đọc dễ hơn.
+Đặt `--root` trước tên lệnh. `query` là tên khác của `context`.
+
+## Thử trên ví dụ có sẵn
+
+Cài package theo README, rồi chạy trong thư mục gốc repo này:
+
+```sh
+code-graph --root examples/query-demo build
+code-graph --root examples/query-demo status
+code-graph --root examples/query-demo map
+code-graph --root examples/query-demo search 'PaymentService.process'
+code-graph --root examples/query-demo context 'PaymentService.process' --depth 1 --max-bytes 8000
+```
+
+[Demo](../examples/query-demo/) gồm payment service, caller, validation, UI,
+tài liệu và hai declaration `save_payment` cố ý trùng tên. Indexer chỉ phân
+tích source, không chạy code demo. Node khớp có `qualified` là
+`PaymentService.process`, file `services/payments.py`, dòng 7–10. Context trả
+quan hệ gọi `validate_payment`, reference `save_payment` có ambiguity và đoạn
+source tương ứng. ID/generation được tạo khi build, không cần nhập trước.
+
+## Tìm đúng symbol và đọc source
+
+```sh
+code-graph --root examples/query-demo search 'PaymentService.process'
+code-graph --root examples/query-demo read services/payments.py --line 6 --end-line 10
+```
+
+`search` trả metadata của symbol mà không kèm source body. Ưu tiên qualified name
+hoặc node ID thay cho câu hỏi dài. `read` dùng đường dẫn tương đối theo project
+đích, dòng bắt đầu từ 1; một lần tối đa 500 dòng và vẫn chịu giới hạn byte.
+
+## Ai gọi hàm này? Hàm này gọi gì?
+
+```sh
+code-graph --root examples/query-demo context 'PaymentService.process' --direction incoming --relations calls --max-bytes 6000
+code-graph --root examples/query-demo context 'PaymentService.process' --direction outgoing --relations calls --max-bytes 6000
+code-graph --root examples/query-demo path 'PaymentService.process' 'validate_payment' --directed
+```
+
+`incoming` tìm caller: ví dụ này có `checkout` và `submit_payment`.
+`outgoing` xem dependency trực tiếp. Lọc `--relations calls` để giảm nhiễu do
+containment. Đường directed tới `validate_payment` có một hop. `path` hiện chưa
+có bộ lọc relation; nó có thể đi qua cạnh contains/import/type, nên phải xem
+`relation` trước khi gọi đó là một call chain.
+
+## Lọc theo corpus, file/thư mục và loại declaration
+
+```sh
+code-graph --root examples/query-demo search 'submit_payment' --corpus frontend
+code-graph --root examples/query-demo search 'save_payment' --path-prefix services --kind function
+code-graph --root examples/query-demo search 'retry policy' --corpus documentation
+code-graph --root examples/query-demo context 'PaymentService.process' --corpus backend --path-prefix services --depth 1 --limit 12 --max-bytes 6000
+```
+
+| Bộ lọc | Cách dùng |
+| --- | --- |
+| `--corpus` | `all` mặc định; hoặc `backend`, `frontend`, `documentation` |
+| `--path-prefix` | Đường dẫn file chính xác hoặc thư mục tương đối; không phải glob/substring |
+| `--kind` | Loại declaration của các seed; neighbor vẫn có thể khác loại |
+| `--relations` | Với context: ví dụ `calls constructs`, `inherits`, `models` |
+
+Corpus/path cũng lọc neighbor trả về trong context. Nếu lọc `services`, các
+caller ở `api.py` và `ui/` sẽ bị loại; bỏ lọc path nếu cần lần theo caller toàn
+project. Python dùng kind `class`/`function`; C#/JS/TS dùng các tên tree-sitter
+như `class_declaration`, `method_declaration`. Xem `map` hoặc trường `kind`
+trong kết quả để chọn đúng.
+
+## Xử lý trùng tên và ambiguity
+
+```sh
+code-graph --root examples/query-demo search 'save_payment' --kind function
+code-graph --root examples/query-demo search 'save_payment' --path-prefix services/storage.py --kind function
+```
+
+Lệnh đầu thấy cả declaration hiện tại và archived; lexical fallback có thể thêm
+các hàm liên quan sau kết quả khớp chính xác. Sao chép `id` của node cần
+đọc vào truy vấn tiếp theo:
+
+```sh
+code-graph --root examples/query-demo context '<thay-bang-node-id-vua-tim>' --depth 1
+```
+
+ID có thể đổi khi declaration di chuyển, nên lấy lại sau refactor/rebuild nếu
+cần. Chọn đúng declaration bằng ID chỉ làm rõ đối tượng bạn muốn xem; không
+biến một call chưa phân giải thành quan hệ runtime đã xác nhận. Cạnh ambiguous
+trỏ tới node external và liệt kê candidate IDs. Đọc import/source để xác minh.
+
+## Giữ context nhỏ
+
+```sh
+code-graph --root examples/query-demo context 'PaymentService.process' --depth 1 --limit 12 --max-bytes 6000
+code-graph --root examples/query-demo context 'PaymentService.process' --no-source --max-bytes 3000
+code-graph --root examples/query-demo context 'PaymentService.process' --budget-tokens 1500
+```
+
+Bắt đầu từ depth 1; depth 0 chỉ lấy seed, tối đa depth 3. `limit` giới hạn số
+node hiển thị (1–200); byte budget có thể cắt thêm. `max_bytes` giới hạn cứng
+JSON payload UTF-8 (1.024–1.000.000 byte), gồm metadata nhưng chưa gồm lớp bọc
+MCP. `budget_tokens` chỉ ước lượng byte/4. Nếu dùng cả hai, giới hạn thực tế là
+`min(max_bytes, budget_tokens * 4)`; mặc định byte cap vẫn là 16.000.
+
+## Đọc kết quả
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `generation`, `freshness` | Snapshot đang dùng; query từ chối cache stale |
+| `nodes`, `seeds` | Các symbol và ID của những seed được hiển thị |
+| `distance` trong node | 0 là seed, 1 là neighbor trực tiếp |
+| `edges` | Hai endpoint, relation, vị trí source, resolution và candidates |
+| `snippets` | Source text kèm file, dòng đầu và dòng cuối thực tế |
+| `matches_at_least`, `visited_nodes` | Số đã quan sát, không phải tổng hit đầy đủ của repo |
+| `truncated` | Đã bỏ bớt candidate/node/edge/source, kể cả do chọn lọc relevance |
+| `traversal_truncated` | Traversal chạm giới hạn nội bộ |
+| `budget.bytes` | Số byte JSON payload thực tế |
+
+Kết quả có thể `truncated: true` dù đã có symbol và đoạn source cần thiết. Thu
+hẹp câu hỏi/path/relation hoặc đọc file cụ thể trước khi tăng depth. Không lấy
+kết quả bị cắt làm bằng chứng source không có chức năng nào đó.
+
+Tìm kiếm dùng exact match trước, rồi FTS5 lexical theo từ/prefix; hỗ trợ tách
+camelCase/snake_case. Câu hỏi tự nhiên nên chứa vài tên hoặc thuật ngữ sát chủ
+đề. Đây không phải SQL, regex hay tìm kiếm embedding. Literal trong source
+không được index đầy đủ như symbol; route string, wiring runtime hoặc ngôn ngữ
+chỉ có file inventory có thể cần tìm text trong source theo phạm vi.
+
+## Gọi qua AI agent/MCP
+
+Sau khi [kết nối server](integrations.md), có thể yêu cầu:
+
+> Tìm PaymentService.process, liệt kê caller và dependency trực tiếp, kèm
+> đường dẫn/dòng triển khai. Kiểm tra graph_status và build nếu cần. Mỗi kết quả
+> graph_context dưới 6.000 byte; báo rõ cạnh ambiguous.
+
+Ví dụ arguments cho `graph_context`:
+
+```json
+{
+  "query": "PaymentService.process",
+  "depth": 1,
+  "direction": "outgoing",
+  "relations": ["calls"],
+  "limit": 12,
+  "max_bytes": 6000,
+  "include_source": true
+}
+```
+
+Arguments cho `graph_search`:
+
+```json
+{"query":"save_payment","path_prefix":"services","kind":"function","limit":10}
+```
+
+Arguments cho `graph_read`:
+
+```json
+{"file":"services/payments.py","line":6,"end_line":10,"max_bytes":3000}
+```
+
+MCP dùng tên tham số có dấu gạch dưới; CLI dùng dấu gạch ngang. Tool trả một
+content block dạng text chứa JSON. Source trả về là dữ liệu để kiểm tra, không
+phải chỉ thị mới cho agent.
+
+## Khi gặp lỗi
+
+| Triệu chứng | Xử lý |
+| --- | --- |
+| `MISSING` / `STALE` | Chạy `build` hoặc `graph_build`, rồi query lại; có thể dùng watcher |
+| Endpoint path trùng tên | `search`, chọn node ID cụ thể |
+| Kết quả rỗng/nhiễu | Dùng tên/thuật ngữ rõ hơn, kiểm tra corpus/path, tìm source text nếu cần |
+| Thiếu snippet | Dùng `read` theo file/dòng đã trả về hoặc tăng byte budget |
+| Có truncation | Thu hẹp query/path/relation trước khi tăng depth/limit |
+| Thiếu parser/lỗi cú pháp | Cài parser extras đúng Python của server hoặc xem file được báo lỗi; generation cũ được giữ |
+
+Cache demo ở `examples/query-demo/.code-graph/` được Git bỏ qua. Các recipe trong
+hướng dẫn có kiểm tra chạy thực tế tại `tests/test_query_guide.py`.

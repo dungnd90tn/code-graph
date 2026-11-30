@@ -24,3 +24,23 @@ Keep graph/source processing local. Do not execute target-project code to infer 
 5. Review the archive inventory for generated or private artifacts. Publish/tag only from an authorized maintainer account. The initial checkout does not assume a repository URL, package-name reservation or registry credentials.
 
 Contributions are provided under the repository's MIT license.
+
+## CI runner troubleshooting
+
+The matrix keeps Python 3.10/3.12/3.13/3.14 on Linux and macOS. macOS is pinned
+to `macos-15`; `max-parallel: 2` bounds runner demand, and `fail-fast: false`
+lets other combinations finish if one fails. Manual runs are enabled with
+`workflow_dispatch`. These settings mitigate image drift and bursts of runner
+requests; they do not guarantee GitHub-hosted capacity.
+
+If a job says “The job was not acquired by Runner of type hosted even after
+multiple attempts” and has no steps, the test process never started. Inspect
+the job annotation, compare other matrix results, check
+[GitHub Status](https://www.githubstatus.com/), and re-run the affected job from
+GitHub Actions once capacity is available. A retry of an old run uses that
+run's original commit/workflow; push a workflow change before expecting the new
+runner label or concurrency settings to apply. Do not treat a cancelled/no-step
+job as a passing test, and do not hide it with `continue-on-error`.
+
+References: [GitHub runner labels and image migrations](https://github.com/actions/runner-images#available-images),
+[matrix concurrency and fail-fast](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations).

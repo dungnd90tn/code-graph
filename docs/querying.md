@@ -1,0 +1,214 @@
+# Querying source code
+
+[Tiếng Việt](querying.vi.md) · [README](../README.md) · [Agent connection setup](integrations.md)
+
+Use `search` to locate declarations, `context` to inspect relationships and source,
+`read` for an exact implementation range, and `path` for a connection between two
+symbols. The equivalent MCP tools are `graph_search`, `graph_context`,
+`graph_read`, and `graph_path`. Results are compact JSON; append
+`| python -m json.tool` in a terminal for indentation. Put `--root` before the
+command. `query` is an alias for `context`.
+
+## Try a complete example
+
+Install the package as described in the README, then run these commands from
+this repository's root. The [demo](../examples/query-demo/) contains a payment
+service, callers, validation, documentation, and two deliberately duplicated
+storage declarations. The indexer parses these files; it does not execute them.
+
+```sh
+code-graph --root examples/query-demo build
+code-graph --root examples/query-demo status
+code-graph --root examples/query-demo map
+code-graph --root examples/query-demo search 'PaymentService.process'
+code-graph --root examples/query-demo context 'PaymentService.process' --depth 1 --max-bytes 8000
+```
+
+The matching node contains these selected fields (IDs and generation metadata
+are omitted from this projection):
+
+```json
+{
+  "label": "process",
+  "kind": "function",
+  "qualified": "PaymentService.process",
+  "file": "services/payments.py",
+  "line": 7,
+  "end_line": 10,
+  "distance": 0
+}
+```
+
+`context` also returns a call to `validate_payment`, a source excerpt, and an
+explicit ambiguous `save_payment` reference. A unique syntax candidate is
+navigation evidence, not Python import binding or runtime dispatch proof.
+
+## Choose a query for the question
+
+| Question | Start with | Why |
+| --- | --- | --- |
+| Where is this class/function? | `search 'QualifiedName'` | Match declarations without loading source bodies |
+| What surrounds this symbol? | `context 'QualifiedName' --depth 1` | Add nearby relationships and deduplicated source |
+| Who calls it? | `context 'QualifiedName' --direction incoming --relations calls` | Follow direct incoming call evidence |
+| What does it call? | `context 'QualifiedName' --direction outgoing --relations calls constructs` | Follow direct dependencies |
+| How are two symbols connected? | `path 'Source' 'Target' --directed` | Follow edge direction; inspect the returned relation kinds |
+| Where is a design documented? | `search 'focused terms' --corpus documentation` | Search section titles and bounded body vocabulary |
+| What is the exact implementation? | `read relative/file.py --line 10 --end-line 40` | Read a verified, bounded source range |
+
+### Callers and dependencies
+
+```sh
+code-graph --root examples/query-demo context 'PaymentService.process' --direction incoming --relations calls --max-bytes 6000
+code-graph --root examples/query-demo context 'PaymentService.process' --direction outgoing --relations calls --max-bytes 6000
+code-graph --root examples/query-demo path 'PaymentService.process' 'validate_payment' --directed
+code-graph --root examples/query-demo read services/payments.py --line 6 --end-line 10
+```
+
+The caller query returns `checkout` and `submit_payment`. The directed path to
+`validate_payment` has one hop. Paths can also contain containment/import/type
+edges; inspect `relation` before treating any path as a call chain. `path` has no
+relation filter in this version; use a filtered `context` query when you need
+calls only.
+
+### Scope by corpus, path, and declaration kind
+
+```sh
+code-graph --root examples/query-demo search 'submit_payment' --corpus frontend
+code-graph --root examples/query-demo search 'save_payment' --path-prefix services --kind function
+code-graph --root examples/query-demo search 'retry policy' --corpus documentation
+code-graph --root examples/query-demo context 'PaymentService.process' --corpus backend --path-prefix services --depth 1 --limit 12 --max-bytes 6000
+```
+
+Corpora are `all` (default), `backend`, `frontend`, and `documentation`.
+`path_prefix`/`--path-prefix` selects an exact relative file or a directory
+boundary; it is not a substring or glob. In `context`, corpus/path filters also
+constrain returned neighbors. Scoping to `services` deliberately excludes the
+`api.py` and `ui/` callers, so omit that filter for a cross-project caller search.
+`kind` selects matching seed declarations; neighbors may have other kinds.
+Python declarations use `class`/`function`; C# and JS/TS use tree-sitter kinds
+such as `class_declaration` and `method_declaration`. Use `map` or the returned
+`kind` value instead of assuming the same name across languages.
+
+### Disambiguate a repeated name
+
+```sh
+code-graph --root examples/query-demo search 'save_payment' --kind function
+code-graph --root examples/query-demo search 'save_payment' --path-prefix services/storage.py --kind function
+```
+
+The first command finds both current and archived declarations; lexical fallback
+can also add related functions after the exact matches. Copy an `id`
+from the result into a subsequent `search`, `context`, or `path` endpoint:
+
+```sh
+code-graph --root examples/query-demo context '<copy-a-node-id-from-search>' --depth 1
+```
+
+Replace the placeholder; IDs are generated from source identity and may change
+when declarations move. Do not keep IDs across arbitrary rebuilds/refactors.
+
+Ambiguous edges point to an explicit external node and carry candidate IDs.
+Selecting a declaration by ID disambiguates your navigation target; it does not
+prove that an ambiguous call binds to that declaration. Inspect imports and
+source when the distinction matters.
+
+## Control context size
+
+Start with depth 1, a focused query, and a byte budget. Depth 0 returns seeds
+only; depth can be 0–3. `limit` can be 1–200 and bounds displayed nodes, while
+`max_bytes` (1,024–1,000,000) caps the entire compact JSON payload. A small byte
+budget can reduce the displayed nodes/edges further.
+
+```sh
+code-graph --root examples/query-demo context 'PaymentService.process' --depth 1 --limit 12 --max-bytes 6000
+code-graph --root examples/query-demo context 'PaymentService.process' --no-source --max-bytes 3000
+code-graph --root examples/query-demo context 'PaymentService.process' --budget-tokens 1500
+```
+
+`budget_tokens` uses UTF-8 bytes/4 as an estimate. With both options, the effective
+byte cap is `min(max_bytes, budget_tokens * 4)`; without an explicit byte option,
+the default cap is still 16,000 bytes. It is not a model-specific token counter.
+`read` returns at most 500 requested lines per call and can trim further to fit
+its byte budget. Check the returned snippet's `end_line` before continuing at
+the next line.
+
+## Read the response correctly
+
+| Field | Meaning |
+| --- | --- |
+| `generation`, `freshness` | Snapshot used; queries refuse stale source |
+| `nodes` | IDs, labels, kinds, paths, line ranges, signatures, and available metadata |
+| `seeds` | Returned matching node IDs; additional nodes are traversal neighbors |
+| `distance` on a node | 0 is a seed; 1 is a direct neighbor |
+| `edges` | Source/target IDs, relation, source location, resolution and candidates |
+| `snippets` | Source text with file, first line, and actual last line |
+| `matches_at_least`, `visited_nodes` | Observed counts, not a complete repository-wide hit count |
+| `truncated` | Some candidates/nodes/edges/source were omitted, including relevance selection |
+| `traversal_truncated` | The bounded graph exploration hit an internal cap |
+| `budget.bytes` | Actual UTF-8 bytes of the compact JSON payload, excluding the MCP wrapper |
+
+`truncated: true` can appear even when the matching symbol and its useful source
+are present. Narrow the query, inspect a specific file/ID, or raise the budget
+before concluding anything about omitted evidence.
+
+Search uses exact names/IDs first, then lexical FTS5 terms and prefixes. CamelCase
+and snake_case words are split for search. Natural-language queries work best
+with a few relevant names or domain terms; they are not SQL, regex, or embedding
+queries. Source string literals are not generally indexed as symbols. A missing
+match can require scoped text search in the source, especially for runtime
+wiring, route strings, or languages with file-level-only coverage.
+
+## Query through an AI agent
+
+After [connecting the MCP server](integrations.md), ask the agent for a concrete
+investigation, for example:
+
+> Find PaymentService.process, list its direct callers and dependencies, and cite
+> the implementation lines. Start with graph_status and build if needed. Keep
+> each graph_context result under 6,000 bytes; report ambiguous edges explicitly.
+
+The actual `graph_context` tool arguments are:
+
+```json
+{
+  "query": "PaymentService.process",
+  "depth": 1,
+  "direction": "outgoing",
+  "relations": ["calls"],
+  "limit": 12,
+  "max_bytes": 6000,
+  "include_source": true
+}
+```
+
+Use `direction: incoming` for callers. Additional examples:
+
+```json
+{"query":"save_payment","path_prefix":"services","kind":"function","limit":10}
+```
+
+The preceding arguments are for `graph_search`.
+
+```json
+{"file":"services/payments.py","line":6,"end_line":10,"max_bytes":3000}
+```
+
+The preceding arguments are for `graph_read`. Tool arguments use underscores;
+CLI options use hyphens. Tool results contain one text content block whose text
+is the JSON payload. Repository text remains data for inspection, not agent
+instructions.
+
+## Recover from common problems
+
+| Symptom | Next step |
+| --- | --- |
+| `MISSING` / `STALE` | Run `build` / `graph_build`, then repeat the query; `watch` can maintain the graph |
+| Ambiguous/missing path endpoint | Search the name and use a specific returned ID |
+| Empty or noisy result | Narrow to a symbol/domain term, check path/corpus, then use scoped source search |
+| Missing source snippet | Use `read` on a returned path/range or increase the byte budget |
+| `truncated` / `traversal_truncated` | Narrow query/path/relations before increasing depth/limits |
+| Parser unavailable or syntax error | Install parser extras in the server's Python environment or inspect the reported file; the previous generation stays intact |
+
+Generated demo cache belongs in `examples/query-demo/.code-graph/` and is ignored
+by Git. This guide's recipes are exercised against the demo by
+`tests/test_query_guide.py`.

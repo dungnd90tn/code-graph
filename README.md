@@ -6,7 +6,7 @@ Local source maps and focused code context for AI agents. Build once, locate sym
 
 **MCP server + CLI + agent skill + incremental builds.** No API key, embeddings service, graph server, compilation, or execution of project code. The base package uses Python's standard library and SQLite FTS5; optional tree-sitter grammars enable additional languages.
 
-[Tiếng Việt](README.vi.md) · [Architecture](docs/architecture.md) · [Agent integrations](docs/integrations.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[Tiếng Việt](README.vi.md) · [Query guide](docs/querying.md) · [Architecture](docs/architecture.md) · [Agent integrations](docs/integrations.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ## Quick start
 
@@ -26,11 +26,30 @@ code-graph --root /path/to/your/project search 'PaymentService'
 code-graph --root /path/to/your/project context 'payment retry' --max-bytes 12000
 ```
 
-The CLI writes compact JSON. Put `--root` before the subcommand. `query` aliases `context`; `verify` aliases `status`. Exit codes: `0` success/fresh, `2` a missing/stale/degraded status, `1` operation failure. Package and repository names in these examples describe the local project; no PyPI publication or hosted repository is assumed.
+The CLI writes compact JSON. Put `--root` before the subcommand. `query` aliases `context`; `verify` aliases `status`. Exit codes: `0` success/fresh, `2` a missing/stale/degraded status, `1` operation failure. These installation instructions use the checkout and work without a PyPI release.
 
 For Python-only projects, `python -m pip install -e .` is enough. A build containing C#, JS, or TS without the required parser fails with installation instructions instead of silently indexing only a subset of symbols.
 
 Without package installation, run `python3 /path/to/code-graph/scripts/code_graph.py --root /path/to/project build` with the grammars installed in that interpreter.
+
+## Query recipes
+
+Try these against the included [payment demo](examples/query-demo/) from this checkout after installing the package:
+
+```sh
+code-graph --root examples/query-demo build
+code-graph --root examples/query-demo search 'PaymentService.process'
+code-graph --root examples/query-demo context 'PaymentService.process' --depth 1 --max-bytes 6000
+code-graph --root examples/query-demo context 'PaymentService.process' --direction incoming --relations calls
+code-graph --root examples/query-demo context 'PaymentService.process' --direction outgoing --relations calls
+code-graph --root examples/query-demo path 'PaymentService.process' 'validate_payment' --directed
+code-graph --root examples/query-demo read services/payments.py --line 6 --end-line 10
+code-graph --root examples/query-demo search 'retry policy' --corpus documentation
+```
+
+Incoming calls reveal `checkout` and `submit_payment`; outgoing calls show validation and an explicitly ambiguous storage target. These are syntax relationships. For your own project, replace `examples/query-demo` and the symbol names. Append `| python -m json.tool` to format output.
+
+See the **[query guide](docs/querying.md)** for corpus/path/kind filters, exact node IDs, repeated names, context budgets, response fields, MCP arguments, agent prompts, and recovery from stale/truncated results. [Hướng dẫn truy vấn tiếng Việt](docs/querying.vi.md).
 
 ## Connect an agent
 

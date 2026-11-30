@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Add English/Vietnamese query guides, runnable payment examples, CLI/MCP recipes,
+  response interpretation, filters, ambiguity and context-budget guidance.
+- Exercise the documented query recipes against the shipped demo in CI tests.
+- Pin macOS CI to `macos-15`, bound matrix concurrency to two, disable fail-fast,
+  and enable manual workflow dispatch without removing Python/OS coverage.
+
 ## 0.2.0 — 2026-11-30
 
 - Reuse compressed per-file extraction fragments when source, corpus and parser identity match; resolve all syntax relationships again against the current declarations. Report parsed/reused/removed counts and preserve the generation on unchanged builds.

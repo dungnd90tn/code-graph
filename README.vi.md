@@ -4,7 +4,7 @@
 
 Plugin open source giúp AI agent dựng bản đồ source code và lấy context theo đúng symbol, quan hệ và phạm vi cần thiết. Chạy local bằng SQLite/FTS5, cung cấp CLI, MCP server và skill cho agent. Giấy phép MIT.
 
-[Tài liệu đầy đủ bằng tiếng Anh](README.md) · [Kiến trúc](docs/architecture.md) · [Kết nối agent](docs/integrations.md)
+[Tài liệu đầy đủ bằng tiếng Anh](README.md) · [Hướng dẫn truy vấn](docs/querying.vi.md) · [Kiến trúc](docs/architecture.md) · [Kết nối agent](docs/integrations.md)
 
 ## Chạy nhanh
 
@@ -22,7 +22,26 @@ code-graph --root /duong/dan/project context 'payment retry' --max-bytes 12000
 code-graph --root /duong/dan/project serve
 ```
 
-Đặt `--root` trước tên lệnh. Có thể chạy trực tiếp `python3 scripts/code_graph.py` nếu chưa cài package; Python đó vẫn cần parser tương ứng. Chưa giả định repo đã được public trên GitHub hay package đã có trên PyPI.
+Đặt `--root` trước tên lệnh. Có thể chạy trực tiếp `python3 scripts/code_graph.py` nếu chưa cài package; Python đó vẫn cần parser tương ứng. Hướng dẫn cài đặt dùng bản checkout, không cần package đã được phát hành trên PyPI.
+
+## Truy vấn như thế nào?
+
+Sau khi cài package, chạy demo này ngay trong thư mục gốc repo:
+
+```sh
+code-graph --root examples/query-demo build
+code-graph --root examples/query-demo search 'PaymentService.process'
+code-graph --root examples/query-demo context 'PaymentService.process' --depth 1 --max-bytes 6000
+code-graph --root examples/query-demo context 'PaymentService.process' --direction incoming --relations calls
+code-graph --root examples/query-demo context 'PaymentService.process' --direction outgoing --relations calls
+code-graph --root examples/query-demo path 'PaymentService.process' 'validate_payment' --directed
+code-graph --root examples/query-demo read services/payments.py --line 6 --end-line 10
+code-graph --root examples/query-demo search 'retry policy' --corpus documentation
+```
+
+`incoming` tìm caller (`checkout`, `submit_payment` trong demo); `outgoing` xem dependency. Kết quả storage có ambiguity được giữ rõ, không tự chọn một declaration. Thay `examples/query-demo` bằng project đích và dùng symbol của project đó. Thêm `| python -m json.tool` nếu muốn format JSON.
+
+Xem **[hướng dẫn truy vấn chi tiết](docs/querying.vi.md)** để lọc corpus/path/kind, xử lý trùng tên bằng node ID, chọn ngân sách context, hiểu response và gọi tool qua MCP/AI agent.
 
 ## Kết nối AI agent
 

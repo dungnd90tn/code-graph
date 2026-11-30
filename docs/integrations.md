@@ -2,6 +2,8 @@
 
 The common interface is a local MCP stdio process. Each process is bound to one repository with `--root`; tool arguments cannot switch it to a different root. It needs filesystem access to that repository and write access to its configured cache directory.
 
+For actual investigation recipes and MCP argument examples, see the [query guide](querying.md) or [hướng dẫn truy vấn tiếng Việt](querying.vi.md).
+
 ## Codex
 
 Merge [examples/codex-config.toml](../examples/codex-config.toml) into your Codex `config.toml`, replacing the absolute executable and project paths. Alternatively register a server from the CLI:
