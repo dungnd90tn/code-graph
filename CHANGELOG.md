@@ -6,7 +6,8 @@
   response interpretation, filters, ambiguity and context-budget guidance.
 - Exercise the documented query recipes against the shipped demo in CI tests.
 - Pin macOS CI to `macos-15`, bound matrix concurrency to two, disable fail-fast,
-  and enable manual workflow dispatch without removing Python/OS coverage.
+  and run only for pull requests targeting `main` and pushes/merges to `main`,
+  without removing Python/OS coverage.
 
 ## 0.2.0 — 2026-11-30
 
