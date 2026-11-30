@@ -29,8 +29,8 @@ Contributions are provided under the repository's MIT license.
 
 The matrix keeps Python 3.10/3.12/3.13/3.14 on Linux and macOS. macOS is pinned
 to `macos-15`; `max-parallel: 2` bounds runner demand, and `fail-fast: false`
-lets other combinations finish if one fails. Manual runs are enabled with
-`workflow_dispatch`. These settings mitigate image drift and bursts of runner
+lets other combinations finish if one fails. CI runs only for pull requests
+targeting `main` and pushes/merges to `main`. These settings mitigate image drift and bursts of runner
 requests; they do not guarantee GitHub-hosted capacity.
 
 If a job says “The job was not acquired by Runner of type hosted even after
