@@ -194,29 +194,38 @@ class Graph:
         ranked = sorted(distances, key=lambda n: (distances[n] != 0, -scores[n], n))
         return ranked, distances, cut
 
-    def route(self, source, target, directed=False, cap=10000):
-        previous, frontier = {source: None}, [source]
+    def route(self, source, target, directed=False, cap=10000, relations=None):
+        previous, frontier = {source: None}, {source}
         while frontier and target not in previous:
-            following = []
-            evidence = self.edges(frontier, "outgoing" if directed else "both")
+            following = set()
+            evidence = self.edges(frontier, "outgoing" if directed else "both", relations)
             if len(evidence) > 6000:
-                return [], True
+                return [], [], True
             for edge in evidence:
                 pairs = [(edge["source"], edge["target"])]
                 if not directed:
                     pairs.append((edge["target"], edge["source"]))
                 for a, b in pairs:
-                    if a in previous and b not in previous:
-                        if len(previous) >= cap:
-                            return [], True
-                        previous[b] = a; following.append(b)
+                    if a not in frontier or b in previous:
+                        continue
+                    if len(previous) >= cap:
+                        return [], [], True
+                    previous[b] = (a, edge)
+                    if b == target:
+                        break
+                    if edge["resolution"] not in {"ambiguous", "external_or_unresolved"} or b == edge["source"]:
+                        following.add(b)
+                if target in previous:
+                    break
             frontier = following
         if target not in previous:
-            return [], False
-        route = [target]
+            return [], [], False
+        route, edges = [target], []
         while previous[route[-1]] is not None:
-            route.append(previous[route[-1]])
-        return route[::-1], False
+            parent, edge = previous[route[-1]]
+            route.append(parent)
+            edges.append(edge)
+        return route[::-1], edges[::-1], False
 
     def overview(self):
         files = self.db.execute("SELECT corpus,count(*) AS files FROM files GROUP BY corpus").fetchall()

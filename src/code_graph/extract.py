@@ -1,5 +1,5 @@
 """Syntax evidence only: extract declarations, then resolve candidates globally."""
-from . import languages, native
+from . import languages, links, native
 import ast
 from collections import defaultdict
 import hashlib
@@ -39,6 +39,7 @@ class Extractor:
         self.nodes = []
         self.edges = []
         self.pending = []
+        self.facts = []
         self.diagnostics = []
         self.parsers = {}
 
@@ -50,6 +51,9 @@ class Extractor:
 
     def edge(self, source, target, relation, file, line, **attrs):
         self.edges.append({'source': source, 'target': target, 'relation': relation, 'file': file, 'line': line, **attrs})
+
+    def fact(self, kind, key, value, file, line, column):
+        self.facts.append((kind, key, value, file, line, column))
 
     def reference(self, owner, target, relation, file, line, column=0):
         if target:
@@ -99,6 +103,8 @@ class Extractor:
                 return name(node.value)
             return ''
 
+        decorators = set()
+
         def visit(node, owner, qualified, bindings):
             if isinstance(node, ast.Assign):
                 for target in node.targets:
@@ -119,6 +125,10 @@ class Extractor:
                                   summary=(ast.get_docstring(node) or '')[:320])
                 self.edge(owner, child, 'contains', file, node.lineno)
                 owner = child
+                for decorator in node.decorator_list:
+                    if isinstance(decorator, ast.Call) and links.python_call(
+                            self, decorator, name(decorator.func), child, file, decorator=True):
+                        decorators.add(decorator)
                 if isinstance(node, ast.ClassDef):
                     for base in node.bases:
                         self.reference(owner, name(base), 'inherits', file, node.lineno)
@@ -127,7 +137,16 @@ class Extractor:
                 receiver, dot, member = callee.partition('.')
                 if dot and bindings.get(receiver):
                     callee = bindings[receiver] + '.' + member
-                self.reference(owner, callee, 'calls', file, node.lineno, node.col_offset)
+                if node not in decorators and not links.python_call(self, node, name(node.func), owner, file):
+                    if isinstance(node.func, ast.Call) and name(node.func.func) == 'getattr':
+                        args = node.func.args
+                        if len(args) == 2 and isinstance(args[1], ast.Constant) and isinstance(args[1].value, str) and args[1].value.isidentifier():
+                            target = name(args[0])
+                            self.reference(owner, bindings.get(target) or target, 'references', file, node.lineno)
+                            self.reference(owner, (bindings.get(target) or target) + '.' + args[1].value,
+                                           'reflects', file, node.lineno, node.col_offset)
+                    else:
+                        self.reference(owner, callee, 'calls', file, node.lineno, node.col_offset)
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     self.reference(owner, alias.name, 'imports', file, node.lineno)
@@ -206,7 +225,28 @@ class Extractor:
             end_line = item.end_point.row + (1 if item.end_point.column else 0) + line_offset
             child = self.node(file, corpus, label, 'function' if arrow else kind,
                               line, max(line, end_line), qualified, signature[:500], column=item.start_point.column)
+            if language == 'c_sharp' and item.type == 'method_declaration':
+                links.dotnet_handler(self, item, raw, child, file, line_offset)
             owners[item.id] = child; qualified_names[item.id] = qualified
+            self.edge(parent, child, 'contains', file, line)
+        callbacks = {}
+        for item in walk(root):
+            if item.type not in {'arrow_function', 'function_expression', 'lambda_expression'}:
+                continue
+            arg = item.parent if item.parent.type == 'argument' else item
+            args = arg.parent
+            if args.type not in {'arguments', 'argument_list'} or len(args.named_children) != 2 or args.named_children[1] != arg:
+                continue
+            callee = raw(args.parent.child_by_field_name('function'))
+            if not re.fullmatch(r'(?:app|router|api|endpoints)\.(?:map)?(?:get|post|put|delete|patch|head|options)|[\w.]+\.(?:on|subscribe)', callee, re.I):
+                continue
+            parent, _ = owner(item)
+            line = item.start_point.row + 1 + line_offset
+            label = f'handler@{line}:{item.start_point.column}'
+            child = self.node(file, corpus, label, 'function', line, item.end_point.row + 1 + line_offset,
+                              label, column=item.start_point.column)
+            callbacks[arg.id] = owners[item.id] = child
+            qualified_names[item.id] = label
             self.edge(parent, child, 'contains', file, line)
         bindings = {}
         for item in walk(root):
@@ -253,6 +293,9 @@ class Extractor:
                 target = item.child_by_field_name('function') or item.child_by_field_name('constructor') or item.child_by_field_name('type')
                 if not target and item.named_children and language in {'swift', 'kotlin', 'php'}:
                     target = item.named_children[0]
+                if language in {'javascript', 'tsx', 'typescript', 'c_sharp'} and links.syntax_call(
+                        self, item, raw, raw(target), parent, file, line, callbacks):
+                    continue
                 # Restrict targets to symbolic names; dynamic receiver expressions are unresolved.
                 target_text = raw(target).replace('::', '.').replace('?.', '.')
                 if not re.fullmatch(r'[\w.$<>?,\s]+', target_text):
@@ -266,9 +309,17 @@ class Extractor:
             elif item.type in languages.BASES:
                 if item.type == 'class_heritage' and any(c.type in languages.BASES for c in item.named_children):
                     continue
-                for node in walk(item):
+                # Generic arguments and base constructor arguments are not base classes.
+                pending = list(item.named_children)
+                while pending:
+                    node = pending.pop()
                     if node.type in {'identifier', 'type_identifier', 'name', 'constant'}:
                         self.reference(parent, raw(node), 'inherits', file, line)
+                    elif node.type in {'qualified_name', 'scoped_type_identifier', 'member_expression'}:
+                        self.reference(parent, raw(node), 'inherits', file, line)
+                    elif node.type not in {'type_argument_list', 'type_arguments', 'argument_list',
+                                           'value_arguments', 'arguments'}:
+                        pending.extend(node.named_children)
             elif item.type in {'type_identifier', 'generic_name'}:
                 target = raw(item.child_by_field_name('name') or item)
                 self.reference(parent, re.sub(r'<.*>', '', target), 'references', file, line)
@@ -308,6 +359,8 @@ class Extractor:
                              (n.get('qualified') == target or n.get('qualified', '').endswith('.' + target))]
                 local = [n for n in candidates if n['file'] == file]
                 candidates = scoped or qualified or local or candidates
+                if relation == 'reflects':
+                    candidates = [n for n in qualified if n['kind'] in links.MEMBERS]
                 if relation == 'calls' and family == 'dotnet':
                     # Constructor declarations share the class name.
                     candidates = [n for n in candidates if n['kind'] not in languages.TYPES]
@@ -316,6 +369,8 @@ class Extractor:
             if len(candidates) == 1:
                 destination = candidates[0]['id']
                 resolution = 'regex_hint' if file.lower().endswith('.sql') else 'unique_syntax_candidate'
+                if relation == 'reflects':
+                    resolution = 'reflection_hint'
             else:
                 destination = identifier('unresolved', file, relation, target, *(n['id'] for n in candidates))
                 resolution = 'ambiguous' if candidates else 'external_or_unresolved'
@@ -326,6 +381,8 @@ class Extractor:
                       column=column,
                       candidates=[n['id'] for n in candidates] if len(candidates) > 1 else [])
         self.nodes.extend(unresolved.values())
+        by_id.update(unresolved)
+        links.connect(self, by_id, declarations)
         # Preserve distinct call sites, remove repeated AST references at the same site.
         unique = {tuple((k, repr(v)) for k, v in sorted(edge.items())): edge for edge in self.edges}
         return self.nodes, list(unique.values())

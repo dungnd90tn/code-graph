@@ -63,6 +63,30 @@ code-graph --root examples/query-demo flow PaymentService --max-bytes 6000
 
 The first query reaches `PaymentService.process` and then `validate_payment`. The two possible `save_payment` implementations remain visible as an ambiguous endpoint. [Read the flow guide](docs/querying.md#flow) for MCP arguments and how to follow individual branches.
 
+### From a browser request to a message consumer
+
+In the [TypeScript and C# demo](examples/flow-demo/), follow an HTTP request through a registered service to a consumer. Use `path` for the seven edges between the two endpoints. Install `.[parsers]` before running the example.
+
+```sh
+code-graph --root examples/flow-demo build
+code-graph --root examples/flow-demo flow checkout --depth 8
+code-graph --root examples/flow-demo flow ReceiptConsumer.PrintReceipt --direction incoming --depth 8
+code-graph --root examples/flow-demo path checkout ReceiptConsumer.PrintReceipt --directed --relations calls http handles dispatches publishes
+```
+
+```mermaid
+flowchart LR
+    A[checkout] -->|http| B[POST /orders]
+    B -->|handles| C[Endpoint.Submit]
+    C -->|calls| D[IOrders.Save]
+    D -->|dispatches| E[Orders.Save]
+    E -->|publishes| F[OrderSaved]
+    F -->|handles| G[ReceiptConsumer.Consume]
+    G -->|calls| H[PrintReceipt]
+```
+
+This is a static analysis fixture. Check each edge's `resolution` and registration site before drawing runtime conclusions. [Interpreting inferred links](docs/querying.md#links).
+
 ## Connect an agent
 
 Start the MCP stdio server:

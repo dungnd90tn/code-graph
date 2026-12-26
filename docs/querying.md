@@ -66,9 +66,7 @@ code-graph --root examples/query-demo read services/payments.py --line 6 --end-l
 
 The caller query returns `checkout` and `submit_payment`. The directed path to
 `validate_payment` has one hop. Paths can also contain containment/import/type
-edges; inspect `relation` before treating any path as a call chain. `path` has no
-relation filter in this version; use a filtered `context` query when you need
-calls only.
+edges; inspect `relation` before treating any path as a call chain. Use `path SOURCE TARGET --directed --relations calls` for a chain of calls only.
 
 ### Scope by corpus, path, and declaration kind
 
@@ -248,8 +246,31 @@ Use the same arguments with MCP `graph_flow`.
 ```
 
 1. Start with an exact case-sensitive name, qualified name or node ID. For a duplicate name, use `graph_search` and select an ID by file. A matching C/C++ implementation takes precedence over its prototypes.
-2. Follow `edges` by matching `source` and `target` to node IDs. A type seed first lists members via `contains`. This costs one hop. Other traversal uses `calls`, `constructs` and `renders`. Incoming traversal preserves the original edge orientation.
+2. Follow `edges` by matching `source` and `target` to node IDs. A type seed first lists members via `contains`. This costs one hop. Traversal uses `calls`, `constructs`, `renders` and, by default, the [inferred links](#links) below. Incoming traversal preserves the original edge orientation.
 3. Use the edge file and line for the call site and the node file and line for the declaration. Request bodies with `graph_read`. Nodes appear once in breadth-first order. The order describes distance from the entry, not runtime scheduling.
 4. External and ambiguous branches stop. Search candidate IDs or inspect the call site. For a truncated response, resume at a returned node ID. Defaults are three hops, 30 nodes and 12,000 bytes. Allowed depth is 1–12. Increase depth explicitly for deeper calls even when the requested radius fits.
 
 Resolution uses syntax and simple type hints. Web languages share a symbol pool, as do C/C++ and C#/Razor within their respective families. Runtime dispatch, reflection, DI, arbitrary dynamic calls and transport boundaries require source verification. Embedded parsing covers ordinary JS/TS script blocks and Razor C# declaration blocks. Mixed markup inside C# and custom preprocessors may require manual inspection. SQL patterns cover CALL/EXEC and common table references. Inspect the original SQL for batch boundaries and dynamic statements.
+
+<a id="links"></a>
+
+## Follow registrations and transport links
+
+Use the [cross-language sample](../examples/flow-demo/) as your MCP root. Build once, then call `graph_path` with these arguments.
+
+```json
+{"source":"checkout","target":"ReceiptConsumer.PrintReceipt","directed":true,"relations":["calls","http","handles","dispatches","publishes"]}
+```
+
+The ordered edges give one site for each hop. To explore all branches, call `graph_flow` with `{"query":"checkout","depth":8}`. Set `include_hints` to false or pass CLI `flow --no-hints` to exclude the integration relations below. SQL syntax hints can still appear in ordinary calls.
+
+| Edge | Static evidence | What to verify |
+| --- | --- | --- |
+| `http` | Same verb and literal path from fetch, Axios, Python requests/httpx or HttpClient to a route | Service host, prefix and deployment environment |
+| `handles` | Named or inline JS/TS handler, Python decorator, C# MapVerb or controller attribute, event callback or Consume method | Registration scope and middleware |
+| `binds` | C# AddScoped, AddTransient or AddSingleton with two explicit generic types | Active registration and service lifetime |
+| `dispatches` | Matching member of a registered implementation, or a same-name member on a derived type | `di_hint` cites registration, `override_hint` cites inheritance. Check overrides and overloads. |
+| `publishes` | Literal topic with emit/publish and on/subscribe, or C# Publish(new Event()) with ConsumeContext&lt;Event&gt; | Broker, consumer group and delivery rules |
+| `reflects` | Python getattr with a literal method on a known type or C# typeof(T).GetMethod with a literal followed by Invoke | Type identity, method visibility and parameters |
+
+Use `graph_context` on `IOrders` with `relations: ["binds"]` to inspect the type registration. The method flow follows `dispatches`. For a duplicate path or topic, inspect each candidate ID separately. The graph conservatively stops at multiple registrations, including possible fan-out. It matches paths and topics within the indexed workspace, without host or broker identity. Dynamic URLs, interpolated paths, middleware rewrites, runtime configuration and unrecognized framework conventions may leave links missing. The index stores recognized literal paths and topic names locally.

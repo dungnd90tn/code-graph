@@ -27,7 +27,7 @@ CONTEXT = {**QUERY,
     'depth': field('integer', 'Neighbor hops; start with 1.', minimum=0, maximum=3),
     'direction': field('string', 'Traverse callers, dependencies, or both.', enum=['incoming', 'outgoing', 'both']),
     'include_source': field('boolean', 'Include small deduplicated source excerpts.'),
-    'relations': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Optional edge kinds: calls, includes, imports, inherits, references, constructs, renders, models, contains.'},
+    'relations': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Optional edge kinds: calls, includes, imports, inherits, references, constructs, renders, models, contains, binds, dispatches, reflects, http, publishes, handles.'},
 }
 BUDGET = {'max_bytes': QUERY['max_bytes']}
 
@@ -47,6 +47,7 @@ TOOLS = [
     tool('graph_context', 'Retrieve ranked matches, nearby syntax relations and deduplicated source snippets under a byte budget. Truncated output never proves absence.', CONTEXT, ['query']),
     tool('graph_flow', 'Trace callers or dependencies from an exact symbol or ID. Expands class members and stops at ambiguous or external calls.', {
         'query': field('string', 'Exact symbol, qualified name or node ID.', minLength=1, maxLength=2000),
+        'include_hints': field('boolean', 'Follow static dispatch, reflection, HTTP and messaging hints (default true).'),
         'depth': field('integer', 'Maximum hops, default 3.', minimum=1, maximum=12),
         'direction': field('string', 'Callers or dependencies.', enum=['incoming', 'outgoing']),
         'limit': QUERY['limit'], **BUDGET}, ['query']),
@@ -54,8 +55,9 @@ TOOLS = [
         'file': field('string', 'Indexed repository-relative source path.'),
         'line': field('integer', 'First source line (1-based).', minimum=1),
         'end_line': field('integer', 'Last source line (at most 500 lines per call).', minimum=1), **BUDGET}, ['file']),
-    tool('graph_path', 'Find a shortest syntax path between two unique symbols or node IDs; includes containment edges.', {
+    tool('graph_path', 'Find a shortest syntax path between two unique symbols or node IDs; optionally restrict relation kinds.', {
         'source': field('string', 'Exact node ID or unique symbol.'), 'target': field('string', 'Exact node ID or unique symbol.'),
+        'relations': CONTEXT['relations'],
         'directed': field('boolean', 'Follow edge direction only.'), **BUDGET}, ['source', 'target']),
 ]
 

@@ -48,9 +48,7 @@ code-graph --root examples/query-demo path 'PaymentService.process' 'validate_pa
 
 `incoming` tìm caller: ví dụ này có `checkout` và `submit_payment`.
 `outgoing` xem dependency trực tiếp. Lọc `--relations calls` để giảm nhiễu do
-containment. Đường directed tới `validate_payment` có một hop. `path` hiện chưa
-có bộ lọc relation; nó có thể đi qua cạnh contains/import/type, nên phải xem
-`relation` trước khi gọi đó là một call chain.
+containment. Đường directed tới `validate_payment` có một hop. Dùng `path SOURCE TARGET --directed --relations calls` để chỉ đi qua cạnh gọi hàm.
 
 ## Lọc theo corpus, file/thư mục và loại declaration
 
@@ -219,8 +217,31 @@ Với MCP, gọi `graph_flow` bằng các tham số sau.
 ```
 
 1. Bắt đầu từ tên chính xác có phân biệt hoa thường, tên đầy đủ hoặc node ID. Nếu trùng tên, dùng `graph_search` để chọn ID theo file. Với C/C++, tool ưu tiên phần định nghĩa khi khớp prototype.
-2. Ghép `source` và `target` của từng cạnh với ID trong `nodes`. Nếu bắt đầu từ class, bước đầu liệt kê thành viên qua `contains`, tốn một hop. Các bước còn lại theo `calls`, `constructs` và `renders`. Khi đi ngược, hướng cạnh vẫn là từ nơi gọi tới nơi được gọi.
+2. Ghép `source` và `target` của từng cạnh với ID trong `nodes`. Nếu bắt đầu từ class, bước đầu liệt kê thành viên qua `contains`, tốn một hop. Các bước còn lại theo `calls`, `constructs`, `renders` và [các cạnh suy luận](#links) theo mặc định. Khi đi ngược, hướng cạnh vẫn là từ nơi gọi tới nơi được gọi.
 3. File và dòng trên cạnh chỉ vị trí gọi. File và dòng trên node chỉ nơi khai báo. Dùng `graph_read` để xác minh. Thứ tự hiển thị theo khoảng cách từ điểm bắt đầu, không phản ánh thứ tự thực thi lúc chạy.
 4. Graph dừng tại nhánh external hoặc ambiguous. Xem ID ứng viên hoặc đọc vị trí gọi. Nếu kết quả bị cắt, tiếp tục từ ID đã nhận. Mặc định 3 hop, 30 node và 12.000 byte. Tăng `depth` trong khoảng 1–12 khi cần đi sâu hơn.
 
 Các ngôn ngữ web dùng chung nhóm symbol. C/C++ và C#/Razor mỗi cặp cũng dùng chung một nhóm. Kiểm tra source với DI, reflection, lời gọi động và luồng đi qua HTTP hoặc queue. Phân tích nhúng tập trung vào script JS/TS thông thường và khối khai báo C# trong Razor. Markup xen trong C#, macro riêng, SQL động và ranh giới batch SQL cần kiểm tra thêm.
+
+<a id="links"></a>
+
+## Lần qua HTTP, DI và hàng đợi
+
+Đặt thư mục gốc MCP tại [demo TypeScript và C#](../examples/flow-demo/), gọi `graph_build` rồi truyền các tham số sau cho `graph_path`.
+
+```json
+{"source":"checkout","target":"ReceiptConsumer.PrintReceipt","directed":true,"relations":["calls","http","handles","dispatches","publishes"]}
+```
+
+Kết quả có 7 cạnh theo thứ tự từ nơi gửi request đến nơi in biên nhận. Dùng `graph_flow` với `{"query":"checkout","depth":8}` để xem các nhánh. Đặt `include_hints: false` hoặc dùng CLI `flow --no-hints` để bỏ các cạnh suy luận bên dưới. Cạnh gọi thủ tục SQL vẫn có thể mang nhãn `regex_hint`.
+
+| Cạnh | Căn cứ trong source |
+| --- | --- |
+| `http` | Cùng HTTP verb và đường dẫn cố định, ví dụ fetch, Axios, requests/httpx hoặc HttpClient |
+| `handles` | Handler đăng ký qua decorator Python, JS/TS, MapVerb, attribute controller C# hoặc consumer |
+| `binds` | AddScoped, AddTransient, AddSingleton trong C# khai báo rõ hai kiểu |
+| `dispatches` | Method trùng tên ở implementation. `di_hint` trỏ tới vị trí đăng ký, `override_hint` trỏ tới khai báo kế thừa |
+| `publishes` | Topic cố định giữa publish/emit và subscribe/on hoặc Publish(new Event()) với ConsumeContext&lt;Event&gt; |
+| `reflects` | getattr Python trên kiểu đã biết hoặc typeof(T).GetMethod và Invoke trong C# với tên method cố định |
+
+Để kiểm tra đăng ký, dùng `graph_context` với `{"query":"IOrders","relations":["binds"]}`. Nếu nhiều route hoặc consumer cùng khớp, graph dừng ở node ambiguous. Lần tiếp theo từng ID trong `candidates`. Graph so khớp trong phạm vi workspace và lưu path/topic nhận diện được vào cache. Cần kiểm tra host, broker, middleware, cấu hình và overload thực tế. URL động, route có tham số và quy ước framework khác có thể thiếu cạnh.

@@ -194,7 +194,7 @@ class Repository:
     def extraction_digest(self):
         """Separate parser identity from retrieval/CLI edits for safe fragment reuse."""
         engine = hashlib.sha256()
-        for name in ('extract.py', 'metadata.py', 'native.py', 'languages.py'):
+        for name in ('extract.py', 'metadata.py', 'native.py', 'languages.py', 'links.py'):
             engine.update(Path(__file__).with_name(name).read_bytes())
         engine.update(f'python-{sys.version_info.major}.{sys.version_info.minor}'.encode())
         config = self.config()
@@ -262,8 +262,10 @@ class Repository:
                     extractor.nodes.extend(fragment['nodes'])
                     extractor.edges.extend(fragment['edges'])
                     extractor.pending.extend(fragment['pending'])
+                    extractor.facts.extend(fragment['facts'])
                     reused_count += 1
                 else:
+                    fact_start = len(extractor.facts)
                     node_start, edge_start, pending_start = len(extractor.nodes), len(extractor.edges), len(extractor.pending)
                     if corpus == 'documentation':
                         metadata.document(extractor, file, data.decode('utf-8-sig', errors='replace'))
@@ -272,7 +274,7 @@ class Repository:
                             extractor.file(file, corpus, data)
                         except UnicodeDecodeError as exc:
                             raise ValueError(f'Cannot decode {file} with {exc.encoding}. Check cpp_encoding.') from exc
-                    fragment = {'corpus': corpus, 'nodes': extractor.nodes[node_start:],
+                    fragment = {'corpus': corpus, 'facts': extractor.facts[fact_start:], 'nodes': extractor.nodes[node_start:],
                                 'edges': extractor.edges[edge_start:], 'pending': extractor.pending[pending_start:]}
                     parsed_count += 1
                 extractions[file] = {'sha256': fingerprints[file], 'engine': parse_stamp, 'fragment': fragment}

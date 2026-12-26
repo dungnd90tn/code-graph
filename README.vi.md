@@ -55,6 +55,30 @@ code-graph --root examples/query-demo flow PaymentService --max-bytes 6000
 
 Từ `checkout`, agent có thể lần tới `PaymentService.process` rồi `validate_payment`. Nhánh `save_payment` có hai ứng viên nên graph dừng tại đó. Xem [hướng dẫn flow và MCP](docs/querying.vi.md#flow).
 
+### Theo luồng từ giao diện tới consumer
+
+Trong [demo TypeScript và C#](examples/flow-demo/), một request đi qua endpoint, interface, implementation và consumer. Dùng `path` để chỉ lấy đường nối hai đầu với từng vị trí gọi. Cài `.[parsers]` trước khi chạy.
+
+```sh
+code-graph --root examples/flow-demo build
+code-graph --root examples/flow-demo flow checkout --depth 8
+code-graph --root examples/flow-demo flow ReceiptConsumer.PrintReceipt --direction incoming --depth 8
+code-graph --root examples/flow-demo path checkout ReceiptConsumer.PrintReceipt --directed --relations calls http handles dispatches publishes
+```
+
+```mermaid
+flowchart LR
+    A[checkout] -->|http| B[POST /orders]
+    B -->|handles| C[Endpoint.Submit]
+    C -->|calls| D[IOrders.Save]
+    D -->|dispatches| E[Orders.Save]
+    E -->|publishes| F[OrderSaved]
+    F -->|handles| G[ReceiptConsumer.Consume]
+    G -->|calls| H[PrintReceipt]
+```
+
+Đây là ví dụ phân tích tĩnh. Xem `resolution` và vị trí đăng ký trước khi kết luận về runtime. [Cách đọc các cạnh suy luận](docs/querying.vi.md#links).
+
 ## Kết nối AI agent
 
 Dùng cấu hình MCP JSON trong [hướng dẫn kết nối](docs/integrations.md), hoặc [ví dụ TOML cho Codex](examples/codex-config.toml). Claude Code có thể tải repo này như plugin bằng `claude --plugin-dir /duong/dan/code-graph`, chạy trong project cần lập bản đồ.

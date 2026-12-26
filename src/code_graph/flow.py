@@ -3,7 +3,8 @@ from collections import deque
 
 from .languages import TYPES
 
-RELATIONS = ('calls', 'constructs', 'renders')
+DIRECT = ('calls', 'constructs', 'renders')
+RELATIONS = DIRECT + ('dispatches', 'reflects', 'http', 'publishes', 'handles')
 MEMBERS = {'function', 'function_item', 'method', 'method_definition', 'function_definition',
            'function_declaration', 'method_declaration', 'constructor', 'constructor_declaration',
            'method_signature', 'function_signature', 'local_function_statement', 'init_declaration', 'property_declaration'}
@@ -32,7 +33,7 @@ def resolve(graph, query):
     raise ValueError(f'{"Ambiguous" if nodes else "Missing"} symbol {query!r}. Use graph_search and an exact node ID.')
 
 
-def trace(graph, root, direction, depth, limit):
+def trace(graph, root, direction, depth, limit, include_hints=True):
     nodes = [root]
     edges = []
     distances = {root['id']: 0}
@@ -57,7 +58,7 @@ def trace(graph, root, direction, depth, limit):
                     nodes.append(target)
                     edges.append(edge)
                     queue.append(target)
-        calls = graph.edges([current_id], direction, RELATIONS, limit=500)
+        calls = graph.edges([current_id], direction, RELATIONS if include_hints else DIRECT, limit=500)
         truncated |= len(calls) > 500
         for edge in calls[:500]:
             other = edge['source' if direction == 'incoming' else 'target']

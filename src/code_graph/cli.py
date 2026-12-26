@@ -58,6 +58,8 @@ def parser():
     flow = commands.add_parser('flow', help='Trace direct and transitive callers or dependencies')
     flow.add_argument('query')
     flow.add_argument('--direction', choices=['incoming', 'outgoing'], default='outgoing')
+    flow.add_argument('--no-hints', dest='include_hints', action='store_false',
+                      help='Exclude dispatch, reflection, HTTP and messaging links')
     flow.add_argument('--depth', type=int, default=3)
     flow.add_argument('--limit', type=int, default=30)
     flow.add_argument('--max-bytes', type=int, default=12000)
@@ -65,6 +67,7 @@ def parser():
     read.add_argument('file'); read.add_argument('--line', type=int, default=1)
     read.add_argument('--end-line', type=int); read.add_argument('--max-bytes', type=int, default=16000)
     path = commands.add_parser('path')
+    path.add_argument('--relations', nargs='+', help='Restrict each path hop to these relations')
     path.add_argument('source'); path.add_argument('target')
     path.add_argument('--directed', action='store_true'); path.add_argument('--max-bytes', type=int, default=16000)
     return p
