@@ -1,3 +1,4 @@
+from contextlib import closing
 import io
 import json
 from pathlib import Path
@@ -111,7 +112,7 @@ class LifecycleTests(unittest.TestCase):
     def test_version_one_cache_migrates_via_full_extraction(self):
         self.initial()
         generation = cache.current(self.cache)
-        with sqlite3.connect(generation / 'graph.sqlite') as db:
+        with closing(sqlite3.connect(generation / 'graph.sqlite')) as db:
             db.execute('PRAGMA user_version=1')
             db.execute('DROP TABLE extraction_cache')
         result = self.service.build()

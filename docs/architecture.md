@@ -50,6 +50,16 @@ Each new managed generation has a marker recording its manager identity, state a
 
 Root manager/pin/retention metadata and stable lock inodes are kept outside generation directories. Direct SQLite connections that bypass the repository reader do not acquire plugin leases and need external coordination.
 
+## Call flow
+
+The CLI `flow` command and MCP `graph_flow` use the same leased snapshot. The
+entry must resolve to a unique symbol or ID. A type entry expands its members
+once. Breadth-first traversal then follows calls, construction and rendering
+edges in the requested direction. Each node is queued once, so cycles retain
+their edges without repeated expansion. Unresolved targets are terminal.
+The result carries call-site and declaration locations without source bodies.
+Use `graph_read` to inspect the specific branches that matter.
+
 ## Retrieval
 
 Search checks exact IDs, labels and qualified names, then uses weighted FTS5 BM25 with lexical OR/prefix terms. External references are hidden from default symbol search, but can be requested with `kind: external`. An exact symbol becomes a preferred context seed. Broad queries start with at most eight seeds. Context defaults to one hop; allowed depth is 0–3, displayed nodes 1–200.

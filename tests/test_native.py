@@ -32,6 +32,9 @@ class NativeTests(unittest.TestCase):
     def test_cross_file_receiver_and_inheritance(self):
         self.demo()
         self.assertEqual(self.service.path('execute', 'calculate', directed=True)['hops'], 2)
+        self.assertEqual([n['label'] for n in self.service.flow('demo::Worker::run')['nodes']],
+                         ['run', 'calculate'])
+        self.assertEqual([n['label'] for n in self.service.flow('check')['nodes']], ['check', 'valid'])
         result = self.service.context('demo::Worker', relations=['inherits'])
         self.assertEqual([n['qualified'] for n in result['nodes']], ['demo::Worker', 'demo::Base'])
         methods = self.service.search('demo::Worker::run', kind='method')['nodes']

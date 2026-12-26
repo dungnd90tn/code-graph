@@ -29,11 +29,11 @@ class McpTests(unittest.TestCase):
 
     def test_discovery_and_all_tools(self):
         names = [t['name'] for t in self.server.handle(request('tools/list'))['result']['tools']]
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 8)
         self.assertIn('graph_context', names)
         self.assertFalse(self.call('graph_build')['result']['isError'])
         for name, arguments in [
-            ('graph_status', {}), ('graph_map', {}), ('graph_search', {'query': 'sample'}),
+            ('graph_flow', {'query': 'sample'}), ('graph_status', {}), ('graph_map', {}), ('graph_search', {'query': 'sample'}),
             ('graph_context', {'query': 'sample', 'max_bytes': 2048}),
             ('graph_read', {'file': 'app.py'}), ('graph_path', {'source': 'sample', 'target': 'sample'})]:
             with self.subTest(name=name):

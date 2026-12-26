@@ -200,3 +200,27 @@ code-graph --root examples/cpp-demo context valid --direction incoming --relatio
 ```
 
 Đường đi từ `execute` tới `calculate` có hai cạnh qua `demo::Worker::run`. Header và phần triển khai có ID riêng. Chọn node có `metadata.definition=true` để đọc thân hàm. Dùng `--direction incoming --relations includes` với `Worker.h` để tìm file nào include header đó. Xem [cấu hình ANSI và VC11](cpp.md).
+
+<a id="flow"></a>
+
+## Lần theo luồng gọi hàm
+
+Chạy `code-graph --root examples/query-demo build` trước khi thử.
+
+```sh
+code-graph --root examples/query-demo flow checkout --depth 4 --max-bytes 6000
+code-graph --root examples/query-demo flow validate_payment --direction incoming
+```
+
+Với MCP, gọi `graph_flow` bằng các tham số sau.
+
+```json
+{"query":"checkout","direction":"outgoing","depth":4,"limit":30,"max_bytes":6000}
+```
+
+1. Bắt đầu từ tên chính xác có phân biệt hoa thường, tên đầy đủ hoặc node ID. Nếu trùng tên, dùng `graph_search` để chọn ID theo file. Với C/C++, tool ưu tiên phần định nghĩa khi khớp prototype.
+2. Ghép `source` và `target` của từng cạnh với ID trong `nodes`. Nếu bắt đầu từ class, bước đầu liệt kê thành viên qua `contains`, tốn một hop. Các bước còn lại theo `calls`, `constructs` và `renders`. Khi đi ngược, hướng cạnh vẫn là từ nơi gọi tới nơi được gọi.
+3. File và dòng trên cạnh chỉ vị trí gọi. File và dòng trên node chỉ nơi khai báo. Dùng `graph_read` để xác minh. Thứ tự hiển thị theo khoảng cách từ điểm bắt đầu, không phản ánh thứ tự thực thi lúc chạy.
+4. Graph dừng tại nhánh external hoặc ambiguous. Xem ID ứng viên hoặc đọc vị trí gọi. Nếu kết quả bị cắt, tiếp tục từ ID đã nhận. Mặc định 3 hop, 30 node và 12.000 byte. Tăng `depth` trong khoảng 1–12 khi cần đi sâu hơn.
+
+Các ngôn ngữ web dùng chung nhóm symbol. C/C++ và C#/Razor mỗi cặp cũng dùng chung một nhóm. Kiểm tra source với DI, reflection, lời gọi động và luồng đi qua HTTP hoặc queue. Phân tích nhúng tập trung vào script JS/TS thông thường và khối khai báo C# trong Razor. Markup xen trong C#, macro riêng, SQL động và ranh giới batch SQL cần kiểm tra thêm.

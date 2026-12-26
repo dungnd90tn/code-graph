@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import time
 
-from . import cache, metadata, native, storage
+from . import cache, languages, metadata, native, storage
 from .extract import CODE_SUFFIXES, DOC_SUFFIXES, Extractor
 
 CORPORA = ('all', 'backend', 'frontend', 'documentation')
@@ -194,12 +194,12 @@ class Repository:
     def extraction_digest(self):
         """Separate parser identity from retrieval/CLI edits for safe fragment reuse."""
         engine = hashlib.sha256()
-        for name in ('extract.py', 'metadata.py', 'native.py'):
+        for name in ('extract.py', 'metadata.py', 'native.py', 'languages.py'):
             engine.update(Path(__file__).with_name(name).read_bytes())
         engine.update(f'python-{sys.version_info.major}.{sys.version_info.minor}'.encode())
         config = self.config()
         engine.update(storage.compact([config['cpp_encoding'], config['cpp_header_language']]).encode())
-        for package in ('tree-sitter', 'tree-sitter-c', 'tree-sitter-cpp', 'tree-sitter-c-sharp', 'tree-sitter-javascript', 'tree-sitter-typescript'):
+        for package in (*languages.VERSIONS, 'tree-sitter', 'tree-sitter-c', 'tree-sitter-cpp', 'tree-sitter-c-sharp', 'tree-sitter-javascript', 'tree-sitter-typescript'):
             try:
                 version = importlib.metadata.version(package)
             except importlib.metadata.PackageNotFoundError:
@@ -248,7 +248,7 @@ class Repository:
             extractions = {}
             skipped, file_level, sources = [], [], []
             parsed_count = reused_count = 0
-            parsed = native.SUFFIXES | {'.py', '.cs', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.sql'}
+            parsed = native.SUFFIXES | languages.GRAMMARS.keys() | languages.EMBEDDED | {'.py', '.cs', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.sql'}
             for file in paths:
                 data = self.safe_path(file).read_bytes()
                 if digest(data) != fingerprints[file]:

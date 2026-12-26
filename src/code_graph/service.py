@@ -1,5 +1,6 @@
 """Progressive retrieval and exact UTF-8 response budgets shared by CLI and MCP."""
 import math
+from . import flow
 from .project import CORPORA, Repository
 from .storage import compact
 
@@ -203,6 +204,25 @@ class Service:
             snippet = self.repository.source(graph, file, line, end_line)
             return bounded({'generation': generation.name, 'freshness': 'FRESH', 'snippets': [snippet],
                             'truncated': requested_end > end_line and snippet['end_line'] == end_line}, max_bytes)
+
+    def flow(self, query, direction='outgoing', depth=3, limit=30, max_bytes=12000):
+        validate(direction=direction, limit=limit, max_bytes=max_bytes)
+        if direction == 'both' or type(depth) is not int or not 1 <= depth <= 12:
+            raise ValueError('Use incoming or outgoing and depth 1..12')
+        with self.repository.graph() as (graph, generation):
+            root = flow.resolve(graph, query)
+            nodes, edges, distances, cut = flow.trace(graph, root, direction, depth, limit)
+            result = {'generation': generation.name, 'freshness': 'FRESH', 'direction': direction,
+                      'depth': depth, 'seeds': [root['id']], 'traversal_truncated': cut,
+                      'truncated': cut, 'edges': edges,
+                      'nodes': [{k: n[k] for k in ('id', 'qualified', 'label', 'kind', 'file', 'line') if k in n}
+                                | {'distance': distances[n['id']]} for n in nodes]}
+            # Trim from the BFS tail, keeping every displayed node connected to the entry.
+            while byte_size(result) + 110 > max_bytes and len(result['nodes']) > 1:
+                removed = result['nodes'].pop()['id']
+                result['edges'] = [e for e in result['edges'] if removed not in (e['source'], e['target'])]
+                result['truncated'] = True
+            return bounded(result, max_bytes)
 
     def path(self, source, target, directed=False, max_bytes=16000):
         validate(max_bytes=max_bytes)

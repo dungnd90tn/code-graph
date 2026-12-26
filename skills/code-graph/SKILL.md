@@ -7,8 +7,9 @@ Use Code Graph for repository discovery and relationship questions when its MCP 
 
 1. Check `graph_status`. If missing or stale, use `graph_build`; it reuses unchanged file extractions while resolving relationships against all current declarations. Set `full: true` only when a full reparse is needed. Build failures report the offending source; the previous generation remains intact.
 2. Use `graph_map` for an unfamiliar architecture, or `graph_search` for a focused symbol/topic. Prefer the relevant corpus and `path_prefix`. Exact node IDs disambiguate repeated names.
-3. Request `graph_context` at depth 1 with a suitable `max_bytes` (e.g. 12000). Use `direction: incoming` for callers, `outgoing` for dependencies, and a `relations` filter to avoid containment noise. Start with narrow queries before widening.
-4. Use `graph_read` with returned repository-relative paths and line ranges to inspect the precise implementation. `graph_path` finds syntax connections between unique symbols or IDs.
+3. For execution flow, use `graph_flow` with an exact qualified name or node ID. Start with depth 3 and direction outgoing, or incoming for callers. A type seed expands its members first. Follow edge IDs and call-site lines. Treat ambiguous/external endpoints as stops and verify source before inferring runtime behavior.
+4. Request `graph_context` at depth 1 with a suitable `max_bytes` (e.g. 12000). Use `direction: incoming` for callers, `outgoing` for dependencies, and a `relations` filter to avoid containment noise. Start with narrow queries before widening.
+5. Use `graph_read` with returned repository-relative paths and line ranges to inspect the precise implementation. `graph_path` finds syntax connections between unique symbols or IDs.
 
 `max_bytes` is a hard UTF-8 cap on JSON payloads. `budget_tokens` and the reported token count use bytes/4 as an estimate, not a model tokenizer. `truncated` or `traversal_truncated` requires narrower queries or follow-up reads before concluding absence. A lexical no-match is also not proof of absence; use scoped source search for literals, runtime wiring, or unsupported syntax.
 

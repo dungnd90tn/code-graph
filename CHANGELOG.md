@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add CLI `flow` and MCP `graph_flow` for bounded caller and dependency traces.
+- Extract declarations and calls in Go, Rust, Java, Kotlin, Swift, PHP, Ruby,
+  Bash and embedded Vue/Svelte/Razor blocks. Add SQL routine and table hints.
+- Separate language families during resolution and use simple typed receivers
+  to distinguish methods with the same name.
+
 - Index C/C++ declarations, definitions, inheritance, calls and includes with
   Tree-sitter. Add VC11 compatibility, configurable code pages and include
   directories, and a [worked example](docs/cpp.md).

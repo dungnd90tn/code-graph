@@ -161,11 +161,11 @@ class RepositoryCase(unittest.TestCase):
 
     def test_oversize_and_unsupported_coverage_is_explicit(self):
         self.write('large.py', '#' * 300)
-        self.write('main.go', 'package main')
+        self.write('settings.json', '{}')
         self.write('code-graph.json', json.dumps({'max_file_bytes': 100}))
         result = self.service.build()['coverage']
         self.assertEqual(result['skipped_count'], 1)
-        self.assertEqual(result['file_level_sample'], ['main.go'])
+        self.assertEqual(result['file_level_sample'], ['settings.json'])
 
     def test_unicode_context_byte_budget_and_no_dangling_edges(self):
         self.write('app.py', 'def greeting():\n    """' + 'Xin chào thế giới 😀 ' * 150 + '"""\n    return "chào"\n\ndef caller():\n    return greeting()\n')

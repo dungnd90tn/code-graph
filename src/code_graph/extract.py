@@ -1,5 +1,5 @@
 """Syntax evidence only: extract declarations, then resolve candidates globally."""
-from . import native
+from . import languages, native
 import ast
 from collections import defaultdict
 import hashlib
@@ -7,7 +7,7 @@ import importlib
 from pathlib import Path
 import re
 
-CODE_SUFFIXES = native.SUFFIXES | {'.py', '.cs', '.razor', '.cshtml', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx',
+CODE_SUFFIXES = native.SUFFIXES | languages.GRAMMARS.keys() | {'.py', '.cs', '.razor', '.cshtml', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx',
                  '.go', '.rs', '.java', '.kt', '.rb', '.php', '.swift',
                  '.sql', '.sh', '.json', '.toml', '.xml', '.csproj', '.vue', '.svelte'}
 DOC_SUFFIXES = {'.md', '.mdx', '.rst', '.txt', '.html', '.htm'}
@@ -72,14 +72,12 @@ class Extractor:
         elif suffix in {'.cs', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx'}:
             language = 'c_sharp' if suffix == '.cs' else 'tsx' if suffix == '.tsx' else 'typescript' if suffix == '.ts' else 'javascript'
             self.syntax(file, corpus, text.encode(), key, language)
-        elif suffix in {'.razor', '.cshtml'}:
-            self.razor(file, corpus, text, key)
+        elif suffix in languages.GRAMMARS:
+            self.syntax(file, corpus, text.encode(), key, languages.GRAMMARS[suffix])
+        elif suffix in languages.EMBEDDED:
+            languages.embedded(self, file, corpus, text, key, suffix in languages.WEB)
         elif suffix == '.sql':
-            for match in re.finditer(r'\bCREATE\s+(?:OR\s+REPLACE\s+)?(TABLE|VIEW|FUNCTION|PROCEDURE)\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w."`]+)', text, re.I):
-                line = text.count('\n', 0, match.start()) + 1
-                child = self.node(file, corpus, match[2], match[1].lower(), line, line,
-                                  metadata={'evidence': 'regex'})
-                self.edge(key, child, 'contains', file, line, resolution='regex_hint')
+            languages.sql(self, file, corpus, text, key)
         return key
 
     def python(self, file, corpus, text, file_id):
@@ -101,9 +99,19 @@ class Extractor:
                 return name(node.value)
             return ''
 
-        def visit(node, owner, qualified):
+        def visit(node, owner, qualified, bindings):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        bindings[target.id] = name(node.value.func) if isinstance(node.value, ast.Call) else ''
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                bindings[node.target.id] = name(node.annotation)
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 qualified = '.'.join(filter(None, [qualified, node.name]))
+                bindings = bindings.copy()
+                if not isinstance(node, ast.ClassDef):
+                    for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                        bindings[arg.arg] = name(arg.annotation)
                 declaration_line = min([node.lineno] + [d.lineno for d in node.decorator_list])
                 signature = lines[node.lineno - 1].strip()[:500]
                 child = self.node(file, corpus, node.name, 'class' if isinstance(node, ast.ClassDef) else 'function',
@@ -115,7 +123,11 @@ class Extractor:
                     for base in node.bases:
                         self.reference(owner, name(base), 'inherits', file, node.lineno)
             elif isinstance(node, ast.Call):
-                self.reference(owner, name(node.func), 'calls', file, node.lineno, node.col_offset)
+                callee = name(node.func)
+                receiver, dot, member = callee.partition('.')
+                if dot and bindings.get(receiver):
+                    callee = bindings[receiver] + '.' + member
+                self.reference(owner, callee, 'calls', file, node.lineno, node.col_offset)
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     self.reference(owner, alias.name, 'imports', file, node.lineno)
@@ -123,21 +135,21 @@ class Extractor:
                 for alias in node.names:
                     self.reference(owner, '.'.join(filter(None, [node.module, alias.name])), 'imports', file, node.lineno)
             for child in ast.iter_child_nodes(node):
-                visit(child, owner, qualified)
-        visit(tree, file_id, '')
+                visit(child, owner, qualified, bindings)
+        visit(tree, file_id, '', {})
 
     def parser(self, language):
         if language not in self.parsers:
             try:
                 from tree_sitter import Language, Parser
                 module = importlib.import_module('tree_sitter_typescript' if language in {'typescript', 'tsx'} else 'tree_sitter_' + language)
-                factory = getattr(module, 'language_' + language) if language in {'typescript', 'tsx'} else module.language
+                factory = getattr(module, 'language_' + language) if language in {'typescript', 'tsx', 'php'} else module.language
                 self.parsers[language] = Parser(Language(factory()))
             except ImportError as exc:
                 raise ValueError(f"Parser for {language} unavailable. Install code-graph-agent[parsers].") from exc
         return self.parsers[language]
 
-    def syntax(self, file, corpus, data, file_id, language, line_offset=0):
+    def syntax(self, file, corpus, data, file_id, language, line_offset=0, component=""):
         root = self.parser(language).parse(data).root_node
         if root.has_error:
             errors = sorted({n.start_point.row + 1 + line_offset for n in walk(root) if n.is_error or n.is_missing})
@@ -146,7 +158,7 @@ class Extractor:
         owners = {}
         qualified_names = {}
         namespaces = [raw(n.child_by_field_name('name')) for n in root.named_children if n.type == 'file_scoped_namespace_declaration']
-        namespace = '.'.join(namespaces)
+        namespace = component or '.'.join(namespaces)
 
         def owner(item):
             parent = item.parent
@@ -161,13 +173,30 @@ class Extractor:
 
         for item in walk(root):
             arrow = item.type == 'variable_declarator' and item.child_by_field_name('value') is not None and item.child_by_field_name('value').type in {'arrow_function', 'function_expression', 'generator_function'}
-            if item.type not in DECLARATIONS and not arrow:
+            if component and item.type == 'class_declaration' and raw(item.child_by_field_name('name')) == 'RazorBlock':
+                owners[item.id], qualified_names[item.id] = file_id, component
+                continue
+            if item.type == 'impl_item':
+                qualified_names[item.id] = raw(item.child_by_field_name('type')).split('<')[0]
+                owners[item.id] = file_id
+                continue
+            kind = languages.DECLS.get(item.type, item.type)
+            if language == 'swift' and item.type == 'class_declaration' and any(c.type == 'struct' for c in item.children):
+                kind = 'struct'
+            if item.type == 'type_spec':
+                underlying = item.child_by_field_name('type')
+                kind = {'struct_type': 'struct', 'interface_type': 'interface'}.get(
+                    underlying.type if underlying else '', 'type_alias')
+            elif item.type not in DECLARATIONS and item.type not in languages.DECLS and not arrow:
                 continue
             name_node = item.child_by_field_name('name')
-            if name_node is None:
+            if not name_node and item.type != 'init_declaration':
                 continue
-            label = raw(name_node)
+            label = raw(name_node) or 'init'
             parent, parent_name = owner(item)
+            receiver = item.child_by_field_name('receiver')
+            if language == 'go' and receiver:
+                parent_name = next((raw(n) for n in walk(receiver) if n.type == 'type_identifier'), '')
             qualified = '.'.join(filter(None, [parent_name, label]))
             parameters = item.child_by_field_name('parameters')
             if arrow:
@@ -175,39 +204,74 @@ class Extractor:
             signature = label + raw(parameters)
             line = item.start_point.row + 1 + line_offset
             end_line = item.end_point.row + (1 if item.end_point.column else 0) + line_offset
-            child = self.node(file, corpus, label, 'function' if arrow else item.type,
+            child = self.node(file, corpus, label, 'function' if arrow else kind,
                               line, max(line, end_line), qualified, signature[:500], column=item.start_point.column)
             owners[item.id] = child; qualified_names[item.id] = qualified
             self.edge(parent, child, 'contains', file, line)
+        bindings = {}
+        for item in walk(root):
+            if item.type not in {'variable_declarator', 'parameter', 'formal_parameter', 'required_parameter',
+                                 'public_field_definition', 'property_declaration', 'field_definition'}:
+                continue
+            var = item.child_by_field_name('name') or item.child_by_field_name('pattern')
+            declared = item.child_by_field_name('type')
+            if item.type == 'variable_declarator' and not declared:
+                declared = item.parent.child_by_field_name('type')
+            created = next((c for c in item.named_children if c.type in {'new_expression', 'object_creation_expression'}), None)
+            if created and (not declared or raw(declared) == 'var'):
+                declared = created.child_by_field_name('type') or created.child_by_field_name('constructor')
+            if declared and var:
+                bindings[owner(item)[0], raw(var)] = raw(declared).lstrip(': ').rstrip('?')
+
+        def typed_target(item, target):
+            receiver, dot, member = target.removeprefix('this.').rpartition('.')
+            if not dot:
+                return target
+            parent = item.parent
+            while parent:
+                declared = bindings.get((owners.get(parent.id), receiver))
+                if declared:
+                    return declared + '.' + member
+                parent = parent.parent
+            return target
+
         for item in walk(root):
             parent, _ = owner(item)
             line = item.start_point.row + 1 + line_offset
-            if item.type in {'invocation_expression', 'call_expression', 'object_creation_expression', 'new_expression'}:
+            if item.type in languages.CALLS:
+                callee = item.child_by_field_name(languages.CALLS[item.type])
+                receiver = item.child_by_field_name('object') or item.child_by_field_name('receiver')
+                name = raw(callee)
+                if receiver and re.fullmatch(r'[\w$]+', raw(receiver)):
+                    name = raw(receiver).lstrip('$') + '.' + name
+                self.reference(parent, typed_target(item, name), 'calls', file, line, item.start_point.column)
+            elif item.type in {'jsx_opening_element', 'jsx_self_closing_element'}:
+                tag = raw(item.child_by_field_name('name'))
+                if tag[:1].isupper():
+                    self.reference(parent, tag, 'renders', file, line, item.start_point.column)
+            elif item.type in {'invocation_expression', 'call_expression', 'object_creation_expression', 'new_expression'}:
                 target = item.child_by_field_name('function') or item.child_by_field_name('constructor') or item.child_by_field_name('type')
+                if not target and item.named_children and language in {'swift', 'kotlin', 'php'}:
+                    target = item.named_children[0]
                 # Restrict targets to symbolic names; dynamic receiver expressions are unresolved.
-                target_text = raw(target)
+                target_text = raw(target).replace('::', '.').replace('?.', '.')
                 if not re.fullmatch(r'[\w.$<>?,\s]+', target_text):
                     members = [n for n in walk(target) if n.type in {'identifier', 'property_identifier', 'type_identifier'}] if target else []
                     target_text = raw(members[-1]) if members else ''
-                self.reference(parent, target_text, 'constructs' if item.type in {'object_creation_expression', 'new_expression'} else 'calls', file, line, item.start_point.column)
+                self.reference(parent, typed_target(item, target_text), 'constructs' if item.type in {'object_creation_expression', 'new_expression'} else 'calls', file, line, item.start_point.column)
             elif item.type in {'using_directive', 'import_statement'}:
                 for node in walk(item):
                     if node.type in {'identifier', 'type_identifier'}:
                         self.reference(file_id, raw(node), 'imports', file, line)
-            elif item.type in {'base_list', 'extends_clause', 'class_heritage', 'implements_clause'}:
+            elif item.type in languages.BASES:
+                if item.type == 'class_heritage' and any(c.type in languages.BASES for c in item.named_children):
+                    continue
                 for node in walk(item):
-                    if node.type in {'identifier', 'type_identifier'}:
+                    if node.type in {'identifier', 'type_identifier', 'name', 'constant'}:
                         self.reference(parent, raw(node), 'inherits', file, line)
             elif item.type in {'type_identifier', 'generic_name'}:
                 target = raw(item.child_by_field_name('name') or item)
                 self.reference(parent, re.sub(r'<.*>', '', target), 'references', file, line)
-
-    def razor(self, file, corpus, text, file_id):
-        component = self.node(file, corpus, Path(file).stem, 'component', end_line=max(1, len(text.splitlines())))
-        self.edge(file_id, component, 'contains', file, 1)
-        # Component references are syntax evidence; embedded C# is explicitly file-level.
-        for match in re.finditer(r'<([A-Z][\w.]*)\b|@(?:inject|inherits)\s+([\w.<>]+)', text):
-            self.reference(component, match[1] or match[2], 'renders' if match[1] else 'references', file, text.count('\n', 0, match.start()) + 1)
 
     def finish(self):
         # Global classification must not mutate cached per-file facts.
@@ -218,19 +282,40 @@ class Extractor:
         by_id = {n['id']: n for n in self.nodes}
         for node in self.nodes:
             if not native.supports(node['file']) and node['kind'] not in {'file', 'document', 'section', 'external'}:
-                declarations[node['label']].append(node)
+                declarations[languages.family(node['file']), node['label']].append(node)
+        for node in self.nodes:
+            family = languages.family(node['file'])
+            if family in {'go', 'rust'} and '.' in node.get('qualified', ''):
+                container = node['qualified'].rsplit('.', 1)[0]
+                types = [n for n in declarations[family, container] if n['kind'] in languages.TYPES]
+                if len(types) == 1 and types[0]['kind'] == 'struct':
+                    self.edge(types[0]['id'], node['id'], 'contains', node['file'], node['line'],
+                              resolution='unique_syntax_candidate')
         unresolved = {}
         for owner, target, relation, file, line, column in self.pending:
             if native.supports(file):
                 candidates = index.resolve(by_id[owner], file, target, relation)
             else:
                 simple = re.sub(r'<.*>', '', target).rsplit('.', 1)[-1]
-                candidates = declarations.get(simple, [])
-                qualified = [n for n in candidates if n.get('qualified') == target or target.endswith('.' + n.get('qualified', '\0'))]
+                family = languages.family(file)
+                candidates = declarations.get((family, simple), [])
+                if relation in {'inherits', 'constructs'}:
+                    candidates = [n for n in candidates if n['kind'] in languages.TYPES]
+                scope = by_id[owner].get('qualified', '').rpartition('.')[0]
+                scoped = [n for n in candidates if scope and n.get('qualified') == scope + '.' + simple
+                          and target in {simple, 'self.' + simple, 'this.' + simple, 'cls.' + simple}]
+                qualified = [n for n in candidates if '.' in target and
+                             (n.get('qualified') == target or n.get('qualified', '').endswith('.' + target))]
                 local = [n for n in candidates if n['file'] == file]
-                candidates = qualified or local or candidates
+                candidates = scoped or qualified or local or candidates
+                if relation == 'calls' and family == 'dotnet':
+                    # Constructor declarations share the class name.
+                    candidates = [n for n in candidates if n['kind'] not in languages.TYPES]
+                if family == '.sql' and relation == 'calls':
+                    candidates = [n for n in candidates if n['kind'] in {'procedure', 'function'}]
             if len(candidates) == 1:
-                destination, resolution = candidates[0]['id'], 'unique_syntax_candidate'
+                destination = candidates[0]['id']
+                resolution = 'regex_hint' if file.lower().endswith('.sql') else 'unique_syntax_candidate'
             else:
                 destination = identifier('unresolved', file, relation, target, *(n['id'] for n in candidates))
                 resolution = 'ambiguous' if candidates else 'external_or_unresolved'

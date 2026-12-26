@@ -229,3 +229,27 @@ code-graph --root examples/cpp-demo context valid --direction incoming --relatio
 ```
 
 The two-hop path from `execute` to `calculate` passes through `demo::Worker::run`. Prototypes and bodies have separate IDs. Select the node with `metadata.definition=true` to inspect the implementation. Query `Worker.h` with `--direction incoming --relations includes` to find files that include it. See [ANSI and VC11 settings](cpp.md).
+
+<a id="flow"></a>
+
+## Follow a call flow
+
+Run `code-graph --root examples/query-demo build` once, then try either direction.
+
+```sh
+code-graph --root examples/query-demo flow checkout --depth 4 --max-bytes 6000
+code-graph --root examples/query-demo flow validate_payment --direction incoming
+```
+
+Use the same arguments with MCP `graph_flow`.
+
+```json
+{"query":"checkout","direction":"outgoing","depth":4,"limit":30,"max_bytes":6000}
+```
+
+1. Start with an exact case-sensitive name, qualified name or node ID. For a duplicate name, use `graph_search` and select an ID by file. A matching C/C++ implementation takes precedence over its prototypes.
+2. Follow `edges` by matching `source` and `target` to node IDs. A type seed first lists members via `contains`. This costs one hop. Other traversal uses `calls`, `constructs` and `renders`. Incoming traversal preserves the original edge orientation.
+3. Use the edge file and line for the call site and the node file and line for the declaration. Request bodies with `graph_read`. Nodes appear once in breadth-first order. The order describes distance from the entry, not runtime scheduling.
+4. External and ambiguous branches stop. Search candidate IDs or inspect the call site. For a truncated response, resume at a returned node ID. Defaults are three hops, 30 nodes and 12,000 bytes. Allowed depth is 1–12. Increase depth explicitly for deeper calls even when the requested radius fits.
+
+Resolution uses syntax and simple type hints. Web languages share a symbol pool, as do C/C++ and C#/Razor within their respective families. Runtime dispatch, reflection, DI, arbitrary dynamic calls and transport boundaries require source verification. Embedded parsing covers ordinary JS/TS script blocks and Razor C# declaration blocks. Mixed markup inside C# and custom preprocessors may require manual inspection. SQL patterns cover CALL/EXEC and common table references. Inspect the original SQL for batch boundaries and dynamic statements.

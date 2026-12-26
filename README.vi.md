@@ -45,6 +45,16 @@ Xem **[hướng dẫn truy vấn chi tiết](docs/querying.vi.md)** để lọc 
 
 [Truy vấn C/C++ trên demo VC11](docs/querying.vi.md#cpp)
 
+## Lần theo luồng gọi hàm
+
+```sh
+code-graph --root examples/query-demo flow checkout --depth 4
+code-graph --root examples/query-demo flow validate_payment --direction incoming
+code-graph --root examples/query-demo flow PaymentService --max-bytes 6000
+```
+
+Từ `checkout`, agent có thể lần tới `PaymentService.process` rồi `validate_payment`. Nhánh `save_payment` có hai ứng viên nên graph dừng tại đó. Xem [hướng dẫn flow và MCP](docs/querying.vi.md#flow).
+
 ## Kết nối AI agent
 
 Dùng cấu hình MCP JSON trong [hướng dẫn kết nối](docs/integrations.md), hoặc [ví dụ TOML cho Codex](examples/codex-config.toml). Claude Code có thể tải repo này như plugin bằng `claude --plugin-dir /duong/dan/code-graph`, chạy trong project cần lập bản đồ.
@@ -57,7 +67,7 @@ Context ưu tiên kết quả khớp, quan hệ gần, symbol local và source k
 
 ## Phạm vi hiện tại
 
-Python dùng AST. C, C++, C#, JS/JSX và TS/TSX dùng Tree-sitter. Với C/C++, bạn có thể tìm class, struct, hàm, phương thức, quan hệ kế thừa, lời gọi hàm và `#include`. Xem [cấu hình VC11 và ANSI](docs/cpp.md). Có tài liệu theo section, SQL declaration và gợi ý EF DbSet. Razor chỉ có component/reference và file inventory cho C# nhúng. Các ngôn ngữ khác được liệt kê rõ trong bảng coverage ở README tiếng Anh; một số chỉ lập bản đồ cấp file.
+Python dùng AST. C, C++, C#, JS/JSX và TS/TSX dùng Tree-sitter. Với C/C++, bạn có thể tìm class, struct, hàm, phương thức, quan hệ kế thừa, lời gọi hàm và `#include`. Xem [cấu hình VC11 và ANSI](docs/cpp.md). Có tài liệu theo section, SQL declaration và gợi ý EF DbSet. Graph cũng phân tích Go, Rust, Java, Kotlin, Swift, PHP, Ruby, Bash, script JS/TS trong Vue/Svelte và C# trong khối `@code` hoặc `@functions` của Razor. SQL hỗ trợ dấu hiệu gọi thủ tục và tham chiếu bảng. JSON, TOML, XML, csproj vẫn ở mức danh mục file. Cài lại `python -m pip install -e '.[parsers]'` và chạy `build` để cập nhật graph cũ.
 
 Các cạnh là bằng chứng cú pháp; không khẳng định runtime dispatch, DI, route HTTP hay message flow. Khi kết quả bị cắt, agent phải thu hẹp query hoặc đọc tiếp. Không tìm thấy bằng truy vấn lexical chưa đủ để kết luận source không có chức năng đó.
 
