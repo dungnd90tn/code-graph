@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Index C/C++ declarations, definitions, inheritance, calls and includes with
+  Tree-sitter. Add VC11 compatibility, configurable code pages and include
+  directories, and a [worked example](docs/cpp.md).
+
 - Add English/Vietnamese query guides, runnable payment examples, CLI/MCP recipes,
   response interpretation, filters, ambiguity and context-budget guidance.
 - Exercise the documented query recipes against the shipped demo in CI tests.

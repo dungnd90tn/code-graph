@@ -6,6 +6,7 @@ recursive-include .claude-plugin *.json
 recursive-include skills *.md
 recursive-include scripts *.py
 recursive-include docs *.md *.svg *.json
-recursive-include examples *.json *.toml *.py *.md
+recursive-include examples *.json *.toml *.py *.md *.c *.cpp *.h
+prune examples/cpp-demo/.code-graph
 prune examples/query-demo/.code-graph
 recursive-include tests *.py

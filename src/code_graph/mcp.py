@@ -27,7 +27,7 @@ CONTEXT = {**QUERY,
     'depth': field('integer', 'Neighbor hops; start with 1.', minimum=0, maximum=3),
     'direction': field('string', 'Traverse callers, dependencies, or both.', enum=['incoming', 'outgoing', 'both']),
     'include_source': field('boolean', 'Include small deduplicated source excerpts.'),
-    'relations': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Optional edge kinds: calls, imports, inherits, references, constructs, renders, models, contains.'},
+    'relations': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Optional edge kinds: calls, includes, imports, inherits, references, constructs, renders, models, contains.'},
 }
 BUDGET = {'max_bytes': QUERY['max_bytes']}
 

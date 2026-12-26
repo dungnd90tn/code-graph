@@ -28,7 +28,7 @@ code-graph --root /path/to/your/project context 'payment retry' --max-bytes 1200
 
 The CLI writes compact JSON. Put `--root` before the subcommand. `query` aliases `context`; `verify` aliases `status`. Exit codes: `0` success/fresh, `2` a missing/stale/degraded status, `1` operation failure. These installation instructions use the checkout and work without a PyPI release.
 
-For Python-only projects, `python -m pip install -e .` is enough. A build containing C#, JS, or TS without the required parser fails with installation instructions instead of silently indexing only a subset of symbols.
+For Python-only projects, `python -m pip install -e .` is enough. A build containing C, C++, C#, JS, or TS without the required parser fails with installation instructions instead of silently indexing only a subset of symbols.
 
 Without package installation, run `python3 /path/to/code-graph/scripts/code_graph.py --root /path/to/project build` with the grammars installed in that interpreter.
 
@@ -50,6 +50,8 @@ code-graph --root examples/query-demo search 'retry policy' --corpus documentati
 Incoming calls reveal `checkout` and `submit_payment`; outgoing calls show validation and an explicitly ambiguous storage target. These are syntax relationships. For your own project, replace `examples/query-demo` and the symbol names. Append `| python -m json.tool` to format output.
 
 See the **[query guide](docs/querying.md)** for corpus/path/kind filters, exact node IDs, repeated names, context budgets, response fields, MCP arguments, agent prompts, and recovery from stale/truncated results. [Hướng dẫn truy vấn tiếng Việt](docs/querying.vi.md).
+
+[Query the C/C++ demo](docs/querying.md#cpp)
 
 ## Connect an agent
 
@@ -135,12 +137,13 @@ Only changed files are parsed again. Unchanged declaration and reference fragmen
 | Input | Indexed evidence |
 | --- | --- |
 | Python | AST classes/functions, decorators and source ranges, calls, imports, inheritance, docstrings |
+| C / C++ | Tree-sitter classes, structs, function prototypes and definitions, methods, inheritance, calls and `#include` edges. [VC11 and ANSI settings](docs/cpp.md) |
 | C# | tree-sitter declarations, methods/properties, calls, construction, imports, inheritance; basic EF `DbSet` hints |
 | JavaScript / JSX / TypeScript / TSX | tree-sitter declarations, arrow functions, calls, construction, imports, type/inheritance hints |
 | Razor / CSHTML | Components and component tags/inject/inherits references; embedded C# remains file-level |
 | SQL | `CREATE TABLE/VIEW/FUNCTION/PROCEDURE` declarations using explicit syntax patterns |
 | Markdown / MDX / RST / text / HTML | File/section inventory, headings, bounded body vocabulary; HTML text excludes script/style bodies |
-| Go, Rust, Java, Kotlin, C/C++, Ruby, PHP, Swift, Vue, Svelte, shell, JSON, TOML, XML, csproj | File inventory only; no semantic declaration/call extraction yet |
+| Go, Rust, Java, Kotlin, Ruby, PHP, Swift, Vue, Svelte, shell, JSON, TOML, XML, csproj | File inventory only; no semantic declaration/call extraction yet |
 
 All symbol resolution is syntax-based. A `unique_syntax_candidate` is not proof of overload selection, receiver type, DI binding, HTTP routing, runtime dispatch, or message flow. Ambiguous targets retain candidate node IDs; unresolved targets remain explicit external nodes. EF relations are marked `regex_hint`. Syntax errors refuse publication. The coverage report lists skipped oversized files and languages indexed at file level.
 

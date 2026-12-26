@@ -1,4 +1,5 @@
 """Syntax evidence only: extract declarations, then resolve candidates globally."""
+from . import native
 import ast
 from collections import defaultdict
 import hashlib
@@ -6,8 +7,8 @@ import importlib
 from pathlib import Path
 import re
 
-CODE_SUFFIXES = {'.py', '.cs', '.razor', '.cshtml', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx',
-                 '.go', '.rs', '.java', '.kt', '.c', '.h', '.cpp', '.hpp', '.rb', '.php', '.swift',
+CODE_SUFFIXES = native.SUFFIXES | {'.py', '.cs', '.razor', '.cshtml', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx',
+                 '.go', '.rs', '.java', '.kt', '.rb', '.php', '.swift',
                  '.sql', '.sh', '.json', '.toml', '.xml', '.csproj', '.vue', '.svelte'}
 DOC_SUFFIXES = {'.md', '.mdx', '.rst', '.txt', '.html', '.htm'}
 DECLARATIONS = {
@@ -31,7 +32,10 @@ def walk(node):
 
 
 class Extractor:
-    def __init__(self):
+    def __init__(self, encoding='auto', include_dirs=(), header_language='cpp'):
+        self.encoding = encoding
+        self.include_dirs = include_dirs
+        self.header_language = header_language
         self.nodes = []
         self.edges = []
         self.pending = []
@@ -52,6 +56,14 @@ class Extractor:
             self.pending.append((owner, target, relation, file, line, column))
 
     def file(self, file, corpus, data):
+        if native.supports(file):
+            text, encoding = native.decode(data, self.encoding)
+            suffix = Path(file).suffix
+            language = 'c' if suffix == '.c' else self.header_language if suffix == '.h' else 'cpp'
+            key = self.node(file, corpus, Path(file).name, 'file', end_line=max(1, text.removesuffix('\n').count('\n') + 1),
+                            metadata={'encoding': encoding, 'language': language})
+            native.parse(self, file, corpus, text, key, language)
+            return key
         text = data.decode('utf-8-sig', errors='replace')
         key = self.node(file, corpus, Path(file).name, 'file', end_line=max(1, len(text.splitlines())))
         suffix = Path(file).suffix.lower()
@@ -198,22 +210,29 @@ class Extractor:
             self.reference(component, match[1] or match[2], 'renders' if match[1] else 'references', file, text.count('\n', 0, match.start()) + 1)
 
     def finish(self):
+        # Global classification must not mutate cached per-file facts.
+        self.nodes = [dict(node) for node in self.nodes]
+        index = native.Index(self.nodes, self.include_dirs)
+        index.link_methods(self)
         declarations = defaultdict(list)
         by_id = {n['id']: n for n in self.nodes}
         for node in self.nodes:
-            if node['kind'] not in {'file', 'document', 'section', 'external'}:
+            if not native.supports(node['file']) and node['kind'] not in {'file', 'document', 'section', 'external'}:
                 declarations[node['label']].append(node)
         unresolved = {}
         for owner, target, relation, file, line, column in self.pending:
-            simple = re.sub(r'<.*>', '', target).rsplit('.', 1)[-1]
-            candidates = declarations.get(simple, [])
-            qualified = [n for n in candidates if n.get('qualified') == target or target.endswith('.' + n.get('qualified', '\0'))]
-            local = [n for n in candidates if n['file'] == file]
-            candidates = qualified or local or candidates
+            if native.supports(file):
+                candidates = index.resolve(by_id[owner], file, target, relation)
+            else:
+                simple = re.sub(r'<.*>', '', target).rsplit('.', 1)[-1]
+                candidates = declarations.get(simple, [])
+                qualified = [n for n in candidates if n.get('qualified') == target or target.endswith('.' + n.get('qualified', '\0'))]
+                local = [n for n in candidates if n['file'] == file]
+                candidates = qualified or local or candidates
             if len(candidates) == 1:
                 destination, resolution = candidates[0]['id'], 'unique_syntax_candidate'
             else:
-                destination = identifier('unresolved', file, target)
+                destination = identifier('unresolved', file, relation, target, *(n['id'] for n in candidates))
                 resolution = 'ambiguous' if candidates else 'external_or_unresolved'
                 if destination not in unresolved:
                     unresolved[destination] = {'id': destination, 'label': target, 'kind': 'external',

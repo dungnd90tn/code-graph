@@ -212,3 +212,20 @@ instructions.
 Generated demo cache belongs in `examples/query-demo/.code-graph/` and is ignored
 by Git. This guide's recipes are exercised against the demo by
 `tests/test_query_guide.py`.
+
+<a id="cpp"></a>
+
+## C/C++ with VC11
+
+Install `.[parsers]` and run these commands from the checkout. They locate a method, find its base class, follow calls, list includes and find a C caller.
+
+```sh
+code-graph --root examples/cpp-demo build
+code-graph --root examples/cpp-demo search 'demo::Worker::run' --kind method
+code-graph --root examples/cpp-demo context 'demo::Worker' --direction outgoing --relations inherits
+code-graph --root examples/cpp-demo path execute calculate --directed
+code-graph --root examples/cpp-demo context Worker.cpp --direction outgoing --relations includes
+code-graph --root examples/cpp-demo context valid --direction incoming --relations calls
+```
+
+The two-hop path from `execute` to `calculate` passes through `demo::Worker::run`. Prototypes and bodies have separate IDs. Select the node with `metadata.definition=true` to inspect the implementation. Query `Worker.h` with `--direction incoming --relations includes` to find files that include it. See [ANSI and VC11 settings](cpp.md).

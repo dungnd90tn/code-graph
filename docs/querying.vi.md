@@ -183,3 +183,20 @@ phải chỉ thị mới cho agent.
 
 Cache demo ở `examples/query-demo/.code-graph/` được Git bỏ qua. Các recipe trong
 hướng dẫn có kiểm tra chạy thực tế tại `tests/test_query_guide.py`.
+
+<a id="cpp"></a>
+
+## C/C++ với VC11
+
+Sau khi cài `.[parsers]`, chạy từ thư mục gốc repo. Các lệnh dưới đây tìm phương thức, xem lớp cha, lần theo lời gọi hàm, xem header mà file sử dụng và tìm hàm gọi trong C.
+
+```sh
+code-graph --root examples/cpp-demo build
+code-graph --root examples/cpp-demo search 'demo::Worker::run' --kind method
+code-graph --root examples/cpp-demo context 'demo::Worker' --direction outgoing --relations inherits
+code-graph --root examples/cpp-demo path execute calculate --directed
+code-graph --root examples/cpp-demo context Worker.cpp --direction outgoing --relations includes
+code-graph --root examples/cpp-demo context valid --direction incoming --relations calls
+```
+
+Đường đi từ `execute` tới `calculate` có hai cạnh qua `demo::Worker::run`. Header và phần triển khai có ID riêng. Chọn node có `metadata.definition=true` để đọc thân hàm. Dùng `--direction incoming --relations includes` với `Worker.h` để tìm file nào include header đó. Xem [cấu hình ANSI và VC11](cpp.md).
