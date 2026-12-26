@@ -47,7 +47,7 @@ code-graph --root examples/query-demo read services/payments.py --line 6 --end-l
 code-graph --root examples/query-demo search 'retry policy' --corpus documentation
 ```
 
-Incoming calls reveal `checkout` and `submit_payment`; outgoing calls show validation and an explicitly ambiguous storage target. These are syntax relationships. For your own project, replace `examples/query-demo` and the symbol names. Append `| python -m json.tool` to format output.
+Incoming calls reveal `checkout` and `submit_payment`. Outgoing calls lead to validation and the imported function in `services/storage.py`. These are syntax relationships. For your own project, replace `examples/query-demo` and the symbol names. Append `| python -m json.tool` to format output.
 
 See the **[query guide](docs/querying.md)** for corpus/path/kind filters, exact node IDs, repeated names, context budgets, response fields, MCP arguments, agent prompts, and recovery from stale/truncated results. [Hướng dẫn truy vấn tiếng Việt](docs/querying.vi.md).
 
@@ -61,7 +61,7 @@ code-graph --root examples/query-demo flow validate_payment --direction incoming
 code-graph --root examples/query-demo flow PaymentService --max-bytes 6000
 ```
 
-The first query reaches `PaymentService.process` and then `validate_payment`. The two possible `save_payment` implementations remain visible as an ambiguous endpoint. [Read the flow guide](docs/querying.md#flow) for MCP arguments and how to follow individual branches.
+The first query reaches `PaymentService.process` and then `validate_payment`. Searching for `save_payment` lists both declarations. The call follows the explicit import. Add `--compact` to `flow` or pass `"compact": true` to MCP `graph_flow` to share file paths across rows. [Read the flow guide](docs/querying.md#flow) for MCP arguments and how to follow individual branches.
 
 ### From a browser request to a message consumer
 

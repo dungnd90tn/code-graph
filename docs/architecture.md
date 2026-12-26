@@ -61,6 +61,10 @@ registration location. Its incoming edge cites the request or publish site.
 Multiple matches produce a terminal candidate list. The graph does not observe
 a running application or contact a service.
 
+## Import evidence
+
+`imports.py` indexes file-local aliases, package declarations and explicit exports after merging fragments. Resolution distinguishes an absent binding (normal symbol lookup) from a recognized binding with no indexed target (unresolved). A unique match produces `import_candidate`. Named ES re-exports use a visited set to stop cycles. This pass never loads project modules or consults installed packages.
+
 ## Call flow
 
 The CLI `flow` command and MCP `graph_flow` use the same leased snapshot. The

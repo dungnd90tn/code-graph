@@ -85,6 +85,22 @@ def unknown(db): getattr(db, "save")()
         self.assertLessEqual(byte_size(small), 1024)
 
     @unittest.skipUnless(PARSERS, 'install .[parsers]')
+    def test_compact_matches_full_trace(self):
+        self.demo()
+        for direction, query in [('outgoing', 'checkout'), ('incoming', 'ReceiptConsumer.PrintReceipt')]:
+            full = self.service.flow(query, direction=direction, depth=8)
+            small = self.service.flow(query, direction=direction, depth=8, compact=True, max_bytes=2400)
+            self.assertFalse(small['truncated'])
+            self.assertLess(byte_size(small), byte_size(full))
+            self.assertEqual([n[-1] for n in small['nodes']], [n['id'] for n in full['nodes']])
+            self.assertEqual(len(small['edges']), len(full['edges']))
+            for row, edge in zip(small['edges'], full['edges']):
+                a, b, rel, file, line, col, resolution = row
+                self.assertEqual((small['nodes'][a][-1], small['nodes'][b][-1], rel, small['files'][file],
+                                  line, col, resolution), tuple(edge.get(k) for k in
+                                  ('source', 'target', 'relation', 'file', 'line', 'column_number', 'resolution')))
+
+    @unittest.skipUnless(PARSERS, 'install .[parsers]')
     def test_di_ambiguity_and_override(self):
         self.demo()
         self.put('Second.cs', 'class Other : IOrders { public void Save(){} }')

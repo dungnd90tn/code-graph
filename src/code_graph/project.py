@@ -194,7 +194,7 @@ class Repository:
     def extraction_digest(self):
         """Separate parser identity from retrieval/CLI edits for safe fragment reuse."""
         engine = hashlib.sha256()
-        for name in ('extract.py', 'metadata.py', 'native.py', 'languages.py', 'links.py'):
+        for name in ('extract.py', 'metadata.py', 'native.py', 'languages.py', 'links.py', 'imports.py'):
             engine.update(Path(__file__).with_name(name).read_bytes())
         engine.update(f'python-{sys.version_info.major}.{sys.version_info.minor}'.encode())
         config = self.config()

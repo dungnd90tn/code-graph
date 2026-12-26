@@ -24,8 +24,9 @@ code-graph --root examples/query-demo context 'PaymentService.process' --depth 1
 tài liệu và hai declaration `save_payment` cố ý trùng tên. Indexer chỉ phân
 tích source, không chạy code demo. Node khớp có `qualified` là
 `PaymentService.process`, file `services/payments.py`, dòng 7–10. Context trả
-quan hệ gọi `validate_payment`, reference `save_payment` có ambiguity và đoạn
-source tương ứng. ID/generation được tạo khi build, không cần nhập trước.
+đoạn source cùng hai lời gọi `validate_payment` và `save_payment`. Dù tìm theo tên
+ra hai hàm lưu, import chỉ tới `services/storage.py` với `resolution` là
+`import_candidate`. ID/generation được tạo khi build, không cần nhập trước.
 
 ## Tìm đúng symbol và đọc source
 
@@ -222,6 +223,19 @@ Với MCP, gọi `graph_flow` bằng các tham số sau.
 4. Graph dừng tại nhánh external hoặc ambiguous. Xem ID ứng viên hoặc đọc vị trí gọi. Nếu kết quả bị cắt, tiếp tục từ ID đã nhận. Mặc định 3 hop, 30 node và 12.000 byte. Tăng `depth` trong khoảng 1–12 khi cần đi sâu hơn.
 
 Các ngôn ngữ web dùng chung nhóm symbol. C/C++ và C#/Razor mỗi cặp cũng dùng chung một nhóm. Kiểm tra source với DI, reflection, lời gọi động và luồng đi qua HTTP hoặc queue. Phân tích nhúng tập trung vào script JS/TS thông thường và khối khai báo C# trong Razor. Markup xen trong C#, macro riêng, SQL động và ranh giới batch SQL cần kiểm tra thêm.
+
+Khi một import tường minh khớp duy nhất một đích trong index, cạnh có nhãn `import_candidate`. Graph nhận diện import module và đường dẫn tương đối của Python, export và re-export theo tên qua đường dẫn tương đối của JS/TS, import theo package của Java/Kotlin, alias C# và phần cuối đường dẫn thư mục Go. Nhánh dừng nếu không tìm thấy đích của import đã nhận diện. Cần kiểm tra source khi tên bị biến cục bộ che khuất, export dùng `*`, import động hoặc có cấu hình package riêng.
+
+### Lấy thêm bước trong cùng ngân sách
+
+```sh
+code-graph --root examples/flow-demo build
+code-graph --root examples/flow-demo flow checkout --depth 8 --compact --max-bytes 2400
+```
+
+Với MCP đặt tại `examples/flow-demo`, gọi `graph_build`, rồi gọi `graph_flow` với `{"query":"checkout","depth":8,"compact":true,"max_bytes":2400}`.
+
+Đọc từng hàng theo `node_columns` và `edge_columns`. Ví dụ, `source_index: 0` trỏ tới node đầu tiên. Chỉ số tệp trỏ vào `files` và có thể là null. Mọi chỉ số bắt đầu từ 0. Dùng ID đầy đủ của node để lần tiếp. `candidates_by_edge_index` chứa ID ứng viên theo chỉ số cạnh. Khi thiếu chỗ, graph có thể bỏ bớt cạnh giữa các node đã duyệt hoặc cắt các node xa và đặt `truncated` thành true.
 
 <a id="links"></a>
 

@@ -39,9 +39,9 @@ are omitted from this projection):
 }
 ```
 
-`context` also returns a call to `validate_payment`, a source excerpt, and an
-explicit ambiguous `save_payment` reference. A unique syntax candidate is
-navigation evidence, not Python import binding or runtime dispatch proof.
+`context` includes a source excerpt and calls to `validate_payment` and
+`save_payment`. Search lists both storage functions. The explicit import narrows
+this call to `services/storage.py` with resolution `import_candidate`.
 
 ## Choose a query for the question
 
@@ -251,6 +251,19 @@ Use the same arguments with MCP `graph_flow`.
 4. External and ambiguous branches stop. Search candidate IDs or inspect the call site. For a truncated response, resume at a returned node ID. Defaults are three hops, 30 nodes and 12,000 bytes. Allowed depth is 1–12. Increase depth explicitly for deeper calls even when the requested radius fits.
 
 Resolution uses syntax and simple type hints. Web languages share a symbol pool, as do C/C++ and C#/Razor within their respective families. Runtime dispatch, reflection, DI, arbitrary dynamic calls and transport boundaries require source verification. Embedded parsing covers ordinary JS/TS script blocks and Razor C# declaration blocks. Mixed markup inside C# and custom preprocessors may require manual inspection. SQL patterns cover CALL/EXEC and common table references. Inspect the original SQL for batch boundaries and dynamic statements.
+
+An `import_candidate` is a single indexed match for an explicit binding. Supported cases include Python module and relative imports, relative JS/TS exports and named re-exports, Java/Kotlin package imports, C# aliases and Go directory suffixes. Missing matches stop the branch. Verify local shadowing, wildcard exports, dynamic imports and package configuration in source.
+
+### Fit more of the flow into a small response
+
+```sh
+code-graph --root examples/flow-demo build
+code-graph --root examples/flow-demo flow checkout --depth 8 --compact --max-bytes 2400
+```
+
+With MCP rooted at `examples/flow-demo`, call `graph_build`, then `graph_flow` with `{"query":"checkout","depth":8,"compact":true,"max_bytes":2400}`.
+
+Read each row using `node_columns` or `edge_columns`. For example, `source_index: 0` points to the first node. File indices refer to `files` and can be null. All indices start at zero. Use the full node ID to resume a branch. `candidates_by_edge_index` lists candidate IDs for ambiguous edges. When space runs out, the response can omit extra edges between visited nodes or trim distant nodes and sets `truncated` to true.
 
 <a id="links"></a>
 

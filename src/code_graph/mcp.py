@@ -47,6 +47,7 @@ TOOLS = [
     tool('graph_context', 'Retrieve ranked matches, nearby syntax relations and deduplicated source snippets under a byte budget. Truncated output never proves absence.', CONTEXT, ['query']),
     tool('graph_flow', 'Trace callers or dependencies from an exact symbol or ID. Expands class members and stops at ambiguous or external calls.', {
         'query': field('string', 'Exact symbol, qualified name or node ID.', minLength=1, maxLength=2000),
+        'compact': field('boolean', 'Use column-labelled rows with zero-based file and node indices to fit more hops.'),
         'include_hints': field('boolean', 'Follow static dispatch, reflection, HTTP and messaging hints (default true).'),
         'depth': field('integer', 'Maximum hops, default 3.', minimum=1, maximum=12),
         'direction': field('string', 'Callers or dependencies.', enum=['incoming', 'outgoing']),

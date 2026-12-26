@@ -58,6 +58,7 @@ def parser():
     flow = commands.add_parser('flow', help='Trace direct and transitive callers or dependencies')
     flow.add_argument('query')
     flow.add_argument('--direction', choices=['incoming', 'outgoing'], default='outgoing')
+    flow.add_argument('--compact', action='store_true', help='Use indexed rows to fit more hops within the byte limit')
     flow.add_argument('--no-hints', dest='include_hints', action='store_false',
                       help='Exclude dispatch, reflection, HTTP and messaging links')
     flow.add_argument('--depth', type=int, default=3)

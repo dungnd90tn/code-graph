@@ -42,6 +42,15 @@ class McpTests(unittest.TestCase):
                 self.assertEqual(len(result['content']), 1)
                 json.loads(result['content'][0]['text'])
 
+    def test_compact_flow(self):
+        self.call('graph_build')
+        result = self.call('graph_flow', {'query': 'sample', 'compact': True, 'max_bytes': 2048})['result']
+        payload = result['content'][0]['text']
+        data = json.loads(payload)
+        self.assertEqual(data['format'], 'compact')
+        self.assertEqual(data['files'][data['nodes'][0][2]], 'app.py')
+        self.assertEqual(data['budget']['bytes'], len(payload.encode()))
+
     def test_invalid_parameters_and_unknown_tools_are_protocol_errors(self):
         for name, arguments in [('absent', {}), ('graph_context', {}), ('graph_context', {'query': 'sample', 'depth': True}),
                                  ('graph_status', {'root': '/etc'}), ('graph_search', {'query': ''})]:

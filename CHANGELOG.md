@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Narrow call targets using explicit imports in Python, JavaScript, TypeScript, Java, Kotlin, Go and C#. Recompute targets on incremental builds.
+- Add optional compact rows to `flow --compact` and MCP `graph_flow` with shared paths, node IDs and source locations.
+
 - Add source-cited DI, override, HTTP, messaging and reflection hints to flow.
   Use `flow --no-hints` for direct traversal and `path --relations` for a
   filtered shortest path with ordered call sites.

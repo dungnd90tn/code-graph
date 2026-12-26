@@ -137,11 +137,14 @@ def dotnet_handler(ex, item, raw, owner, file, offset):
                     attr.start_point.column)
 
 
-def connect(ex, by_id, declarations):
+def connect(ex, by_id, declarations, modules):
     """Recompute links after fragment reuse. Never persist resolved links in a fragment."""
     from .extract import identifier
 
     def lookup(file, name, kinds):
+        imported = modules.resolve(file, name)
+        if imported is not None:
+            return [n for n in imported if n['kind'] in kinds]
         group = declarations.get((family(file), name.split('.')[-1]), [])
         return [n for n in group if n['kind'] in kinds and
                 ('.' not in name or n['qualified'] == name or n['qualified'].endswith('.' + name))]

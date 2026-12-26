@@ -1,5 +1,5 @@
 """Syntax evidence only: extract declarations, then resolve candidates globally."""
-from . import languages, links, native
+from . import imports, languages, links, native
 import ast
 from collections import defaultdict
 import hashlib
@@ -149,10 +149,16 @@ class Extractor:
                         self.reference(owner, callee, 'calls', file, node.lineno, node.col_offset)
             elif isinstance(node, ast.Import):
                 for alias in node.names:
-                    self.reference(owner, alias.name, 'imports', file, node.lineno)
+                    local = alias.asname or alias.name.split('.')[0]
+                    if owner == file_id:
+                        self.fact('import', local, [alias.name if alias.asname else local, ''], file, node.lineno, node.col_offset)
+                    self.reference(owner, alias.asname or alias.name, 'imports', file, node.lineno)
             elif isinstance(node, ast.ImportFrom):
                 for alias in node.names:
-                    self.reference(owner, '.'.join(filter(None, [node.module, alias.name])), 'imports', file, node.lineno)
+                    local = alias.asname or alias.name
+                    if owner == file_id and local != '*':
+                        self.fact('import', local, ['.' * node.level + (node.module or ''), alias.name], file, node.lineno, node.col_offset)
+                    self.reference(owner, local, 'imports', file, node.lineno)
             for child in ast.iter_child_nodes(node):
                 visit(child, owner, qualified, bindings)
         visit(tree, file_id, '', {})
@@ -278,7 +284,9 @@ class Extractor:
         for item in walk(root):
             parent, _ = owner(item)
             line = item.start_point.row + 1 + line_offset
-            if item.type in languages.CALLS:
+            if item.type == 'export_statement':
+                imports.record_export(self, item, raw, file, line)
+            elif item.type in languages.CALLS:
                 callee = item.child_by_field_name(languages.CALLS[item.type])
                 receiver = item.child_by_field_name('object') or item.child_by_field_name('receiver')
                 name = raw(callee)
@@ -302,10 +310,9 @@ class Extractor:
                     members = [n for n in walk(target) if n.type in {'identifier', 'property_identifier', 'type_identifier'}] if target else []
                     target_text = raw(members[-1]) if members else ''
                 self.reference(parent, typed_target(item, target_text), 'constructs' if item.type in {'object_creation_expression', 'new_expression'} else 'calls', file, line, item.start_point.column)
-            elif item.type in {'using_directive', 'import_statement'}:
-                for node in walk(item):
-                    if node.type in {'identifier', 'type_identifier'}:
-                        self.reference(file_id, raw(node), 'imports', file, line)
+            elif item.type in {'using_directive', 'import_statement', 'import_spec', 'import_declaration',
+                               'import', 'package_declaration', 'package_header'}:
+                imports.record(self, item, raw, file, file_id, language, line)
             elif item.type in languages.BASES:
                 if item.type == 'class_heritage' and any(c.type in languages.BASES for c in item.named_children):
                     continue
@@ -342,8 +349,10 @@ class Extractor:
                 if len(types) == 1 and types[0]['kind'] == 'struct':
                     self.edge(types[0]['id'], node['id'], 'contains', node['file'], node['line'],
                               resolution='unique_syntax_candidate')
+        modules = imports.Index(self.nodes, self.facts)
         unresolved = {}
         for owner, target, relation, file, line, column in self.pending:
+            imported = modules.resolve(file, target)
             if native.supports(file):
                 candidates = index.resolve(by_id[owner], file, target, relation)
             else:
@@ -359,8 +368,15 @@ class Extractor:
                              (n.get('qualified') == target or n.get('qualified', '').endswith('.' + target))]
                 local = [n for n in candidates if n['file'] == file]
                 candidates = scoped or qualified or local or candidates
+                if imported is not None:
+                    candidates = imported
+                    if relation in {'inherits', 'constructs'}:
+                        candidates = [n for n in candidates if n['kind'] in languages.TYPES]
+                    elif relation in {'calls', 'renders'}:
+                        candidates = [n for n in candidates if n['kind'] != 'file']
                 if relation == 'reflects':
-                    candidates = [n for n in qualified if n['kind'] in links.MEMBERS]
+                    matches = qualified if imported is None else imported
+                    candidates = [n for n in matches if n['kind'] in links.MEMBERS]
                 if relation == 'calls' and family == 'dotnet':
                     # Constructor declarations share the class name.
                     candidates = [n for n in candidates if n['kind'] not in languages.TYPES]
@@ -369,6 +385,8 @@ class Extractor:
             if len(candidates) == 1:
                 destination = candidates[0]['id']
                 resolution = 'regex_hint' if file.lower().endswith('.sql') else 'unique_syntax_candidate'
+                if imported is not None:
+                    resolution = 'import_candidate'
                 if relation == 'reflects':
                     resolution = 'reflection_hint'
             else:
@@ -382,7 +400,7 @@ class Extractor:
                       candidates=[n['id'] for n in candidates] if len(candidates) > 1 else [])
         self.nodes.extend(unresolved.values())
         by_id.update(unresolved)
-        links.connect(self, by_id, declarations)
+        links.connect(self, by_id, declarations, modules)
         # Preserve distinct call sites, remove repeated AST references at the same site.
         unique = {tuple((k, repr(v)) for k, v in sorted(edge.items())): edge for edge in self.edges}
         return self.nodes, list(unique.values())

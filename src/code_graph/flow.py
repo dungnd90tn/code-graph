@@ -78,3 +78,67 @@ def trace(graph, root, direction, depth, limit, include_hints=True):
                 truncated = True
             edges.append(edge)
     return nodes, edges, distances, truncated
+
+
+def compact_trace(result, max_bytes):
+    """Keep a connected BFS prefix. Edge endpoints index the returned node rows."""
+    from .storage import compact
+
+    def encode(count, tree_only=False):
+        nodes = result['nodes'][:count]
+        position = {n['id']: i for i, n in enumerate(nodes)}
+        files = {}
+
+        def file_ref(item):
+            if item.get('file'):
+                return files.setdefault(item['file'], len(files))
+            return None
+
+        rows = [[n['qualified'] if n.get('qualified') else n['label'], n['kind'], file_ref(n),
+                 n.get('line'), n['distance'], n['id']] for n in nodes]
+        edges = []
+        candidates = {}
+        seen = {nodes[0]['id']}
+        for edge in result['edges']:
+            if edge['source'] not in position or edge['target'] not in position:
+                continue
+            if tree_only and edge['source'] in seen and edge['target'] in seen:
+                continue
+            seen.update((edge['source'], edge['target']))
+            if edge.get('candidates'):
+                candidates[str(len(edges))] = edge['candidates']
+            edges.append([position[edge['source']], position[edge['target']], edge['relation'],
+                          file_ref(edge), edge.get('line'), edge.get('column_number'), edge['resolution']])
+        data = {k: result[k] for k in ('generation', 'freshness', 'direction', 'depth', 'include_hints',
+                                       'traversal_truncated')}
+        data.update(format='compact', files=list(files),
+                    node_columns=['name', 'kind', 'file_index', 'line', 'distance', 'id'],
+                    edge_columns=['source_index', 'target_index', 'relation', 'file_index', 'line', 'column', 'resolution'],
+                    nodes=rows, edges=edges, truncated=result['truncated'] or count < len(result['nodes']) or len(edges) < len(result['edges']))
+        if candidates:
+            data['candidates_by_edge_index'] = candidates
+        data['budget'] = {'max_bytes': max_bytes, 'bytes': 0, 'estimated_tokens': 0, 'token_estimator': 'utf8_bytes/4'}
+        while True:
+            size = len(compact(data).encode())
+            if data['budget']['bytes'] == size:
+                return data
+            data['budget'].update(bytes=size, estimated_tokens=(size + 3) // 4)
+
+    full = encode(len(result['nodes']))
+    if full['budget']['bytes'] <= max_bytes:
+        return full
+    low, high = 1, len(result['nodes'])
+    best = None
+    while low <= high:
+        count = (low + high) // 2
+        data = encode(count)
+        if data['budget']['bytes'] > max_bytes:
+            data = encode(count, tree_only=True)
+        if data['budget']['bytes'] <= max_bytes:
+            best = data
+            low = count + 1
+        else:
+            high = count - 1
+    if best is None:
+        raise ValueError('Entry evidence exceeds this budget. Increase max_bytes.')
+    return best

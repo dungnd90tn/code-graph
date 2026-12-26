@@ -36,6 +36,31 @@ class FlowTests(unittest.TestCase):
         self.assertTrue(small['truncated'])
         self.assertEqual(small['nodes'][0]['label'], 'main')
 
+    def test_compact_preserves_ambiguous_candidates_and_unicode(self):
+        self.put('app.py', 'def gọi(): save()')
+        self.put('a.py', 'def save(): pass')
+        self.put('b.py', 'def save(): pass')
+        self.service.build()
+        plain = self.service.flow('gọi')
+        compact = self.service.flow('gọi', compact=True)
+        self.assertEqual(compact['budget']['bytes'], byte_size(compact))
+        self.assertEqual(compact['candidates_by_edge_index']['0'], plain['edges'][0]['candidates'])
+        self.assertEqual(compact['nodes'][0][0], 'gọi')
+        self.assertEqual(compact['edges'][0][-1], 'ambiguous')
+
+    def test_compact_budget_retains_entry_and_connected_prefix(self):
+        self.put('api.py', 'def entry(): ' + 'entry(); ' * 25 + 'save()\ndef save(): done()\ndef done(): pass')
+        self.service.build()
+        result = self.service.flow('entry', compact=True, max_bytes=1024)
+        self.assertLessEqual(byte_size(result), 1024)
+        self.assertTrue(result['truncated'])
+        self.assertEqual(result['nodes'][0][0], 'entry')
+        seen = {0}
+        for a, b, *_ in result['edges']:
+            self.assertIn(a, seen)
+            seen.add(b)
+        self.assertEqual(seen, set(range(len(result['nodes']))))
+
     def test_scoped_methods(self):
         self.put('api.py', 'class A:\n def start(self): self.save()\n def save(self): pass\nclass B:\n def save(self): pass\n')
         self.service.build()

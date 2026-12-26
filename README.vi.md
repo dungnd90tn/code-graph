@@ -39,7 +39,7 @@ code-graph --root examples/query-demo read services/payments.py --line 6 --end-l
 code-graph --root examples/query-demo search 'retry policy' --corpus documentation
 ```
 
-`incoming` tìm caller (`checkout`, `submit_payment` trong demo); `outgoing` xem dependency. Kết quả storage có ambiguity được giữ rõ, không tự chọn một declaration. Thay `examples/query-demo` bằng project đích và dùng symbol của project đó. Thêm `| python -m json.tool` nếu muốn format JSON.
+`incoming` tìm caller (`checkout`, `submit_payment` trong demo). Dùng `outgoing` để xem lời gọi kiểm tra dữ liệu và ghi vào `services/storage.py`. Thay `examples/query-demo` bằng project đích và dùng symbol của project đó. Thêm `| python -m json.tool` nếu muốn format JSON.
 
 Xem **[hướng dẫn truy vấn chi tiết](docs/querying.vi.md)** để lọc corpus/path/kind, xử lý trùng tên bằng node ID, chọn ngân sách context, hiểu response và gọi tool qua MCP/AI agent.
 
@@ -53,7 +53,7 @@ code-graph --root examples/query-demo flow validate_payment --direction incoming
 code-graph --root examples/query-demo flow PaymentService --max-bytes 6000
 ```
 
-Từ `checkout`, agent có thể lần tới `PaymentService.process` rồi `validate_payment`. Nhánh `save_payment` có hai ứng viên nên graph dừng tại đó. Xem [hướng dẫn flow và MCP](docs/querying.vi.md#flow).
+Từ `checkout`, agent có thể lần tới `PaymentService.process` rồi `validate_payment`. Tìm `save_payment` trả về cả hai khai báo. Khi lần luồng, graph theo import tới `services/storage.py`. Thêm `--compact` vào `flow` hoặc truyền `"compact": true` cho MCP `graph_flow` để tránh lặp đường dẫn tệp. Xem [hướng dẫn flow và MCP](docs/querying.vi.md#flow).
 
 ### Theo luồng từ giao diện tới consumer
 

@@ -34,6 +34,8 @@ def create(path, nodes, edges, manifest, extractions=None):
             CREATE INDEX edges_source ON edges(source);
             CREATE INDEX edges_target ON edges(target);
             CREATE INDEX nodes_file ON nodes(file_id);
+            CREATE INDEX nodes_label ON nodes(label);
+            CREATE INDEX nodes_qualified ON nodes(qualified);
             CREATE TABLE extraction_cache(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL,
                 engine TEXT NOT NULL, payload BLOB NOT NULL);
             CREATE VIRTUAL TABLE symbols USING fts5(label, path, vocabulary, tokenize='unicode61 remove_diacritics 2');
