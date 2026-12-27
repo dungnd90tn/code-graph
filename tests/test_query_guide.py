@@ -40,7 +40,10 @@ class QueryGuideTests(unittest.TestCase):
         self.assertTrue({'checkout', 'submit_payment'} <= {n['label'] for n in callers['nodes']})
         dependencies = self.run_cli('context', 'PaymentService.process', '--direction', 'outgoing', '--relations', 'calls')
         self.assertIn('validate_payment', {n['label'] for n in dependencies['nodes']})
-        self.assertTrue(any(e['resolution'] == 'ambiguous' for e in dependencies['edges']))
+        store = next(n for n in dependencies['nodes'] if n['label'] == 'save_payment')
+        self.assertEqual(store['file'], 'services/storage.py')
+        self.assertTrue(any(e['target'] == store['id'] and e['resolution'] == 'import_candidate'
+                            for e in dependencies['edges']))
         self.assertEqual(self.run_cli('path', 'PaymentService.process', 'validate_payment', '--directed')['hops'], 1)
         snippet = self.run_cli('read', 'services/payments.py', '--line', '6', '--end-line', '10')['snippets'][0]
         self.assertIn('return save_payment(amount)', snippet['text'])

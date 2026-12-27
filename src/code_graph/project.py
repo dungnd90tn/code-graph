@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import time
 
-from . import cache, metadata, storage
+from . import cache, languages, metadata, native, storage
 from .extract import CODE_SUFFIXES, DOC_SUFFIXES, Extractor
 
 CORPORA = ('all', 'backend', 'frontend', 'documentation')
@@ -26,6 +26,9 @@ DEFAULTS = {
                      'dist', 'build', '__pycache__', '.next', '.nuxt', 'coverage', '.aws', '.codex', '.agents'],
     'frontend': ['frontend', 'web', 'ui', 'client', 'app', 'pages', 'components', 'src/components'],
     'cache_directory': '.code-graph',
+    'cpp_encoding': 'auto',
+    'cpp_header_language': 'cpp',
+    'cpp_include_dirs': [],
     'max_file_bytes': 2_000_000,
 }
 
@@ -48,16 +51,25 @@ class Repository:
         result = {**DEFAULTS, **custom}
         if type(result['schema_version']) is not int or result['schema_version'] != 1:
             raise ValueError('Unsupported configuration schema')
-        for name in ('include', 'exclude', 'exclude_dirs', 'frontend'):
+        for name in ('include', 'exclude', 'exclude_dirs', 'frontend', 'cpp_include_dirs'):
             if not isinstance(result[name], list) or not all(isinstance(p, str) and p for p in result[name]):
                 raise ValueError(f'{name} must be a list of nonempty strings')
         if not result['include']:
             raise ValueError('include must select at least one directory')
-        for relative in result['include'] + result['frontend']:
+        for relative in result['include'] + result['frontend'] + result['cpp_include_dirs']:
             if Path(relative).is_absolute() or '..' in Path(relative).parts:
                 raise ValueError('Scope paths must stay inside the repository')
         if type(result['max_file_bytes']) is not int or result['max_file_bytes'] < 1:
             raise ValueError('max_file_bytes must be a positive integer')
+        if result['cpp_header_language'] not in ('c', 'cpp'):
+            raise ValueError('cpp_header_language must be c or cpp')
+        encoding = result['cpp_encoding']
+        if encoding != 'auto':
+            try:
+                if 'abc'.encode(encoding) != b'abc' or b'abc'.decode(encoding) != 'abc':
+                    raise ValueError('cpp_encoding must be ASCII-compatible')
+            except (LookupError, TypeError, UnicodeError) as exc:
+                raise ValueError('Invalid cpp_encoding, use auto or a Windows code page such as cp1258') from exc
         return result
 
     def safe_path(self, relative):
@@ -182,10 +194,12 @@ class Repository:
     def extraction_digest(self):
         """Separate parser identity from retrieval/CLI edits for safe fragment reuse."""
         engine = hashlib.sha256()
-        for name in ('extract.py', 'metadata.py'):
+        for name in ('extract.py', 'metadata.py', 'native.py', 'languages.py', 'links.py', 'imports.py'):
             engine.update(Path(__file__).with_name(name).read_bytes())
         engine.update(f'python-{sys.version_info.major}.{sys.version_info.minor}'.encode())
-        for package in ('tree-sitter', 'tree-sitter-c-sharp', 'tree-sitter-javascript', 'tree-sitter-typescript'):
+        config = self.config()
+        engine.update(storage.compact([config['cpp_encoding'], config['cpp_header_language']]).encode())
+        for package in (*languages.VERSIONS, 'tree-sitter', 'tree-sitter-c', 'tree-sitter-cpp', 'tree-sitter-c-sharp', 'tree-sitter-javascript', 'tree-sitter-typescript'):
             try:
                 version = importlib.metadata.version(package)
             except importlib.metadata.PackageNotFoundError:
@@ -228,12 +242,13 @@ class Repository:
                         'bytes': (previous_generation / 'graph.sqlite').stat().st_size,
                         'parsed_files': 0, 'reused_files': previous.db.execute('SELECT count(*) FROM extraction_cache').fetchone()[0],
                         'removed_files': 0, 'coverage': previous.manifest['coverage']}
-            extractor = Extractor()
+            configuration = self.config()
+            extractor = Extractor(configuration['cpp_encoding'], configuration['cpp_include_dirs'],
+                                  configuration['cpp_header_language'])
             extractions = {}
             skipped, file_level, sources = [], [], []
             parsed_count = reused_count = 0
-            parsed = {'.py', '.cs', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.sql'}
-            configuration = self.config()
+            parsed = native.SUFFIXES | languages.GRAMMARS.keys() | languages.EMBEDDED | {'.py', '.cs', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.sql'}
             for file in paths:
                 data = self.safe_path(file).read_bytes()
                 if digest(data) != fingerprints[file]:
@@ -247,14 +262,19 @@ class Repository:
                     extractor.nodes.extend(fragment['nodes'])
                     extractor.edges.extend(fragment['edges'])
                     extractor.pending.extend(fragment['pending'])
+                    extractor.facts.extend(fragment['facts'])
                     reused_count += 1
                 else:
+                    fact_start = len(extractor.facts)
                     node_start, edge_start, pending_start = len(extractor.nodes), len(extractor.edges), len(extractor.pending)
                     if corpus == 'documentation':
                         metadata.document(extractor, file, data.decode('utf-8-sig', errors='replace'))
                     else:
-                        extractor.file(file, corpus, data)
-                    fragment = {'corpus': corpus, 'nodes': extractor.nodes[node_start:],
+                        try:
+                            extractor.file(file, corpus, data)
+                        except UnicodeDecodeError as exc:
+                            raise ValueError(f'Cannot decode {file} with {exc.encoding}. Check cpp_encoding.') from exc
+                    fragment = {'corpus': corpus, 'facts': extractor.facts[fact_start:], 'nodes': extractor.nodes[node_start:],
                                 'edges': extractor.edges[edge_start:], 'pending': extractor.pending[pending_start:]}
                     parsed_count += 1
                 extractions[file] = {'sha256': fingerprints[file], 'engine': parse_stamp, 'fragment': fragment}
@@ -328,7 +348,11 @@ class Repository:
         data = self.safe_path(file).read_bytes()
         if digest(data) != expected:
             raise ValueError(f'Source changed: {file}; rebuild graph')
-        lines = data.decode('utf-8-sig', errors='replace').splitlines()
+        if native.supports(file):
+            text, _ = native.decode(data, self.config()['cpp_encoding'])
+            lines = text.replace('\r\n', '\n').removesuffix('\n').split('\n')
+        else:
+            lines = data.decode('utf-8-sig', errors='replace').splitlines()
         if start > max(1, len(lines)):
             raise ValueError('Requested line is beyond the end of the source file')
         end = min(end, len(lines))

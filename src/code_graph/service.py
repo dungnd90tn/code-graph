@@ -1,5 +1,6 @@
 """Progressive retrieval and exact UTF-8 response budgets shared by CLI and MCP."""
 import math
+from . import flow
 from .project import CORPORA, Repository
 from .storage import compact
 
@@ -204,21 +205,52 @@ class Service:
             return bounded({'generation': generation.name, 'freshness': 'FRESH', 'snippets': [snippet],
                             'truncated': requested_end > end_line and snippet['end_line'] == end_line}, max_bytes)
 
-    def path(self, source, target, directed=False, max_bytes=16000):
+    def flow(self, query, direction='outgoing', depth=3, limit=30, max_bytes=12000, include_hints=True, compact=False):
+        validate(direction=direction, limit=limit, max_bytes=max_bytes)
+        if type(compact) is not bool:
+            raise ValueError('compact must be boolean')
+        if type(include_hints) is not bool:
+            raise ValueError('include_hints must be boolean')
+        if direction == 'both' or type(depth) is not int or not 1 <= depth <= 12:
+            raise ValueError('Use incoming or outgoing and depth 1..12')
+        with self.repository.graph() as (graph, generation):
+            root = flow.resolve(graph, query)
+            nodes, edges, distances, cut = flow.trace(graph, root, direction, depth, limit, include_hints)
+            result = {'generation': generation.name, 'freshness': 'FRESH', 'direction': direction,
+                      'depth': depth, 'include_hints': include_hints, 'seeds': [root['id']], 'traversal_truncated': cut,
+                      'truncated': cut, 'edges': edges,
+                      'nodes': [{k: n[k] for k in ('id', 'qualified', 'label', 'kind', 'file', 'line') if k in n}
+                                | {'distance': distances[n['id']]} for n in nodes]}
+            if compact:
+                return flow.compact_trace(result, max_bytes)
+            # Trim from the BFS tail, keeping every displayed node connected to the entry.
+            while byte_size(result) + 110 > max_bytes and len(result['nodes']) > 1:
+                removed = result['nodes'].pop()['id']
+                result['edges'] = [e for e in result['edges'] if removed not in (e['source'], e['target'])]
+                result['truncated'] = True
+            return bounded(result, max_bytes)
+
+    def path(self, source, target, directed=False, max_bytes=16000, relations=None):
         validate(max_bytes=max_bytes)
         if not isinstance(source, str) or not isinstance(target, str) or type(directed) is not bool:
             raise ValueError('source/target must be strings and directed must be boolean')
+        if relations is not None and (not isinstance(relations, list) or not relations or
+                                      len(relations) > 30 or not all(isinstance(r, str) and r for r in relations)):
+            raise ValueError('relations must contain 1..30 nonempty relation names')
         with self.repository.graph() as (graph, generation):
-            def resolve(text):
-                ids = graph.search(text, limit=200)
-                exact = [n for n in ids if text in {n, graph.node(n)['label'], graph.node(n).get('qualified')}]
-                ids = exact or ids
-                if len(ids) != 1:
-                    raise ValueError(f'Ambiguous or missing endpoint {text!r}; use graph_search then an exact node ID')
-                return ids[0]
-            route, cut = graph.route(resolve(source), resolve(target), directed)
-            ids = set(route)
-            edges = [e for e in graph.edges(route) if e['source'] in ids and e['target'] in ids]
+            def endpoint(text):
+                try:
+                    return flow.resolve(graph, text)['id']
+                except ValueError:
+                    # Preserve the existing unique lexical fallback for path endpoints.
+                    ids = graph.search(text, limit=2) if text.strip() and len(text) <= 2000 else []
+                    if len(ids) != 1:
+                        raise
+                    return ids[0]
+
+            start, end = endpoint(source), endpoint(target)
+            route, edges, cut = graph.route(start, end, directed, relations=relations)
             return bounded({'generation': generation.name, 'freshness': 'FRESH', 'hops': len(route) - 1 if route else None,
-                            'traversal_truncated': cut, 'truncated': cut, 'nodes': [compact_node(graph.node(n)) for n in route],
-                            'edges': edges, 'meaning': 'Syntax path; containment may connect symbols. Not runtime proof.'}, max_bytes)
+                            'traversal_truncated': cut, 'truncated': cut,
+                            'nodes': [compact_node(graph.node(n), i) for i, n in enumerate(route)],
+                            'edges': edges, 'meaning': 'Static path. Check each edge resolution against source.'}, max_bytes)

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Trace Rust grouped imports, PHP namespace aliases, Swift module paths, Ruby and Bash local loads, and Vue/Svelte component aliases. Scope Go receiver methods by directory and honor explicit SQL schemas.
+
+- Narrow call targets using explicit imports in Python, JavaScript, TypeScript, Java, Kotlin, Go and C#. Recompute targets on incremental builds.
+- Add optional compact rows to `flow --compact` and MCP `graph_flow` with shared paths, node IDs and source locations.
+
+- Add source-cited DI, override, HTTP, messaging and reflection hints to flow.
+  Use `flow --no-hints` for direct traversal and `path --relations` for a
+  filtered shortest path with ordered call sites.
+
+- Add CLI `flow` and MCP `graph_flow` for bounded caller and dependency traces.
+- Extract declarations and calls in Go, Rust, Java, Kotlin, Swift, PHP, Ruby,
+  Bash and embedded Vue/Svelte/Razor blocks. Add SQL routine and table hints.
+- Separate language families during resolution and use simple typed receivers
+  to distinguish methods with the same name.
+
+- Index C/C++ declarations, definitions, inheritance, calls and includes with
+  Tree-sitter. Add VC11 compatibility, configurable code pages and include
+  directories, and a [worked example](docs/cpp.md).
+
 - Add English/Vietnamese query guides, runnable payment examples, CLI/MCP recipes,
   response interpretation, filters, ambiguity and context-budget guidance.
 - Exercise the documented query recipes against the shipped demo in CI tests.

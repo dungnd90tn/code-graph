@@ -50,6 +50,31 @@ Each new managed generation has a marker recording its manager identity, state a
 
 Root manager/pin/retention metadata and stable lock inodes are kept outside generation directories. Direct SQLite connections that bypass the repository reader do not acquire plugin leases and need external coordination.
 
+## Registration evidence
+
+`links.py` collects literal paths, topics, handler references and DI registrations
+from parsed nodes. Each extraction fragment keeps only the original facts.
+The global pass joins those facts on every changed build, including when only
+a subscriber or registration changes. A route or consumer node carries the
+registration location. Its incoming edge cites the request or publish site.
+`binds` connects service types and `dispatches` connects their same-name methods.
+Multiple matches produce a terminal candidate list. The graph does not observe
+a running application or contact a service.
+
+## Import evidence
+
+`imports.py` indexes file-local aliases, package declarations and explicit exports after merging fragments. Resolution distinguishes an absent binding (normal symbol lookup) from a recognized binding with no indexed target (unresolved). A unique match produces `import_candidate`. Named ES re-exports use a visited set to stop cycles. This pass never loads project modules or consults installed packages.
+
+## Call flow
+
+The CLI `flow` command and MCP `graph_flow` use the same leased snapshot. The
+entry must resolve to a unique symbol or ID. A type entry expands its members
+once. Breadth-first traversal then follows calls, construction and rendering
+edges in the requested direction. It also follows integration hints unless disabled. Each node is queued once, so cycles retain
+their edges without repeated expansion. Unresolved targets are terminal.
+The result carries call-site and declaration locations without source bodies.
+Use `graph_read` to inspect the specific branches that matter.
+
 ## Retrieval
 
 Search checks exact IDs, labels and qualified names, then uses weighted FTS5 BM25 with lexical OR/prefix terms. External references are hidden from default symbol search, but can be requested with `kind: external`. An exact symbol becomes a preferred context seed. Broad queries start with at most eight seeds. Context defaults to one hop; allowed depth is 0–3, displayed nodes 1–200.
@@ -66,6 +91,6 @@ Every query checks source hashes and SQLite health; reads check the requested fi
 
 ## Current tradeoffs
 
-Full source hashing on each request and full SQLite publication after a source change can be expensive in large monorepos. Extraction reuse reduces parse work, while the polling watcher also hashes source content. Legacy/pinned/active-reader generations can exceed the retention quota. Other current boundaries: no compiler binding, embedding ranking, installed background daemon, package resolution, HTTP graph inference, binary document parsing, or tokenizer-specific counters.
+Full source hashing on each request and full SQLite publication after a source change can be expensive in large monorepos. Extraction reuse reduces parse work, while the polling watcher also hashes source content. Legacy/pinned/active-reader generations can exceed the retention quota. Other current boundaries: no compiler binding, embedding ranking, installed background daemon, package resolution, runtime route binding, binary document parsing, or tokenizer-specific counters.
 
 Potential extensions should preserve source citations, explicit ambiguity, bounded output and refusal to silently publish incomplete extraction. Useful community work includes real-repository retrieval evaluations, new language adapters, incremental SQLite updates, filesystem event adapters, and tokenizer-specific counters.

@@ -29,11 +29,11 @@ class McpTests(unittest.TestCase):
 
     def test_discovery_and_all_tools(self):
         names = [t['name'] for t in self.server.handle(request('tools/list'))['result']['tools']]
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 8)
         self.assertIn('graph_context', names)
         self.assertFalse(self.call('graph_build')['result']['isError'])
         for name, arguments in [
-            ('graph_status', {}), ('graph_map', {}), ('graph_search', {'query': 'sample'}),
+            ('graph_flow', {'query': 'sample'}), ('graph_status', {}), ('graph_map', {}), ('graph_search', {'query': 'sample'}),
             ('graph_context', {'query': 'sample', 'max_bytes': 2048}),
             ('graph_read', {'file': 'app.py'}), ('graph_path', {'source': 'sample', 'target': 'sample'})]:
             with self.subTest(name=name):
@@ -41,6 +41,15 @@ class McpTests(unittest.TestCase):
                 self.assertFalse(result['isError'], result)
                 self.assertEqual(len(result['content']), 1)
                 json.loads(result['content'][0]['text'])
+
+    def test_compact_flow(self):
+        self.call('graph_build')
+        result = self.call('graph_flow', {'query': 'sample', 'compact': True, 'max_bytes': 2048})['result']
+        payload = result['content'][0]['text']
+        data = json.loads(payload)
+        self.assertEqual(data['format'], 'compact')
+        self.assertEqual(data['files'][data['nodes'][0][2]], 'app.py')
+        self.assertEqual(data['budget']['bytes'], len(payload.encode()))
 
     def test_invalid_parameters_and_unknown_tools_are_protocol_errors(self):
         for name, arguments in [('absent', {}), ('graph_context', {}), ('graph_context', {'query': 'sample', 'depth': True}),

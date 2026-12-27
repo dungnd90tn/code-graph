@@ -39,9 +39,45 @@ code-graph --root examples/query-demo read services/payments.py --line 6 --end-l
 code-graph --root examples/query-demo search 'retry policy' --corpus documentation
 ```
 
-`incoming` tìm caller (`checkout`, `submit_payment` trong demo); `outgoing` xem dependency. Kết quả storage có ambiguity được giữ rõ, không tự chọn một declaration. Thay `examples/query-demo` bằng project đích và dùng symbol của project đó. Thêm `| python -m json.tool` nếu muốn format JSON.
+`incoming` tìm caller (`checkout`, `submit_payment` trong demo). Dùng `outgoing` để xem lời gọi kiểm tra dữ liệu và ghi vào `services/storage.py`. Thay `examples/query-demo` bằng project đích và dùng symbol của project đó. Thêm `| python -m json.tool` nếu muốn format JSON.
 
 Xem **[hướng dẫn truy vấn chi tiết](docs/querying.vi.md)** để lọc corpus/path/kind, xử lý trùng tên bằng node ID, chọn ngân sách context, hiểu response và gọi tool qua MCP/AI agent.
+
+[Truy vấn C/C++ trên demo VC11](docs/querying.vi.md#cpp)
+
+## Lần theo luồng gọi hàm
+
+```sh
+code-graph --root examples/query-demo flow checkout --depth 4
+code-graph --root examples/query-demo flow validate_payment --direction incoming
+code-graph --root examples/query-demo flow PaymentService --max-bytes 6000
+```
+
+Từ `checkout`, agent có thể lần tới `PaymentService.process` rồi `validate_payment`. Tìm `save_payment` trả về cả hai khai báo. Khi lần luồng, graph theo import tới `services/storage.py`. Thêm `--compact` vào `flow` hoặc truyền `"compact": true` cho MCP `graph_flow` để tránh lặp đường dẫn tệp. Xem [hướng dẫn flow và MCP](docs/querying.vi.md#flow).
+
+### Theo luồng từ giao diện tới consumer
+
+Trong [demo TypeScript và C#](examples/flow-demo/), một request đi qua endpoint, interface, implementation và consumer. Dùng `path` để chỉ lấy đường nối hai đầu với từng vị trí gọi. Cài `.[parsers]` trước khi chạy.
+
+```sh
+code-graph --root examples/flow-demo build
+code-graph --root examples/flow-demo flow checkout --depth 8
+code-graph --root examples/flow-demo flow ReceiptConsumer.PrintReceipt --direction incoming --depth 8
+code-graph --root examples/flow-demo path checkout ReceiptConsumer.PrintReceipt --directed --relations calls http handles dispatches publishes
+```
+
+```mermaid
+flowchart LR
+    A[checkout] -->|http| B[POST /orders]
+    B -->|handles| C[Endpoint.Submit]
+    C -->|calls| D[IOrders.Save]
+    D -->|dispatches| E[Orders.Save]
+    E -->|publishes| F[OrderSaved]
+    F -->|handles| G[ReceiptConsumer.Consume]
+    G -->|calls| H[PrintReceipt]
+```
+
+Đây là ví dụ phân tích tĩnh. Xem `resolution` và vị trí đăng ký trước khi kết luận về runtime. [Cách đọc các cạnh suy luận](docs/querying.vi.md#links).
 
 ## Kết nối AI agent
 
@@ -55,13 +91,15 @@ Context ưu tiên kết quả khớp, quan hệ gần, symbol local và source k
 
 ## Phạm vi hiện tại
 
-Python dùng AST; C#, JS/JSX, TS/TSX dùng tree-sitter. Có tài liệu theo section, SQL declaration và gợi ý EF DbSet. Razor chỉ có component/reference và file inventory cho C# nhúng. Các ngôn ngữ khác được liệt kê rõ trong bảng coverage ở README tiếng Anh; một số chỉ lập bản đồ cấp file.
+Python dùng AST. C, C++, C#, JS/JSX và TS/TSX dùng Tree-sitter. Với C/C++, bạn có thể tìm class, struct, hàm, phương thức, quan hệ kế thừa, lời gọi hàm và `#include`. Xem [cấu hình VC11 và ANSI](docs/cpp.md). Có tài liệu theo section, SQL declaration và gợi ý EF DbSet. Graph cũng phân tích Go, Rust, Java, Kotlin, Swift, PHP, Ruby, Bash, script JS/TS trong Vue/Svelte và C# trong khối `@code` hoặc `@functions` của Razor. SQL hỗ trợ dấu hiệu gọi thủ tục và tham chiếu bảng. JSON, TOML, XML, csproj vẫn ở mức danh mục file. Cài lại `python -m pip install -e '.[parsers]'` và chạy `build` để cập nhật graph cũ.
 
 Các cạnh là bằng chứng cú pháp; không khẳng định runtime dispatch, DI, route HTTP hay message flow. Khi kết quả bị cắt, agent phải thu hẹp query hoặc đọc tiếp. Không tìm thấy bằng truy vấn lexical chưa đủ để kết luận source không có chức năng đó.
 
 ## Incremental build, watcher và retention
 
 ![Kiến trúc: parse file thay đổi, tái dùng file không đổi, resolve toàn cục và xuất context theo ngân sách](docs/assets/architecture.svg)
+
+Graph có thể phân biệt các hàm trùng tên qua `use` của Rust, namespace PHP, module Swift, kiểu con trỏ Go và alias component Vue/Svelte. Với Ruby và Bash, graph ưu tiên tệp nạp bằng đường dẫn tương đối cố định. Xem [phạm vi và giới hạn từng ngôn ngữ](docs/querying.vi.md#imports).
 
 Build chỉ parse lại file thêm/sửa, tái dùng fragment của file không đổi và phân giải lại toàn bộ quan hệ. Khi thêm/xóa declaration, các cạnh của file không đổi vẫn cập nhật đúng. Build không có thay đổi giữ nguyên generation. Kết quả có `parsed_files`, `reused_files`, `removed_files`; `build --full` buộc parse toàn bộ. Snapshot SQLite vẫn được xuất bản đầy đủ sau mỗi thay đổi.
 

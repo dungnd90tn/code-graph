@@ -39,9 +39,9 @@ are omitted from this projection):
 }
 ```
 
-`context` also returns a call to `validate_payment`, a source excerpt, and an
-explicit ambiguous `save_payment` reference. A unique syntax candidate is
-navigation evidence, not Python import binding or runtime dispatch proof.
+`context` includes a source excerpt and calls to `validate_payment` and
+`save_payment`. Search lists both storage functions. The explicit import narrows
+this call to `services/storage.py` with resolution `import_candidate`.
 
 ## Choose a query for the question
 
@@ -66,9 +66,7 @@ code-graph --root examples/query-demo read services/payments.py --line 6 --end-l
 
 The caller query returns `checkout` and `submit_payment`. The directed path to
 `validate_payment` has one hop. Paths can also contain containment/import/type
-edges; inspect `relation` before treating any path as a call chain. `path` has no
-relation filter in this version; use a filtered `context` query when you need
-calls only.
+edges; inspect `relation` before treating any path as a call chain. Use `path SOURCE TARGET --directed --relations calls` for a chain of calls only.
 
 ### Scope by corpus, path, and declaration kind
 
@@ -212,3 +210,96 @@ instructions.
 Generated demo cache belongs in `examples/query-demo/.code-graph/` and is ignored
 by Git. This guide's recipes are exercised against the demo by
 `tests/test_query_guide.py`.
+
+<a id="cpp"></a>
+
+## C/C++ with VC11
+
+Install `.[parsers]` and run these commands from the checkout. They locate a method, find its base class, follow calls, list includes and find a C caller.
+
+```sh
+code-graph --root examples/cpp-demo build
+code-graph --root examples/cpp-demo search 'demo::Worker::run' --kind method
+code-graph --root examples/cpp-demo context 'demo::Worker' --direction outgoing --relations inherits
+code-graph --root examples/cpp-demo path execute calculate --directed
+code-graph --root examples/cpp-demo context Worker.cpp --direction outgoing --relations includes
+code-graph --root examples/cpp-demo context valid --direction incoming --relations calls
+```
+
+The two-hop path from `execute` to `calculate` passes through `demo::Worker::run`. Prototypes and bodies have separate IDs. Select the node with `metadata.definition=true` to inspect the implementation. Query `Worker.h` with `--direction incoming --relations includes` to find files that include it. See [ANSI and VC11 settings](cpp.md).
+
+<a id="flow"></a>
+
+## Follow a call flow
+
+Run `code-graph --root examples/query-demo build` once, then try either direction.
+
+```sh
+code-graph --root examples/query-demo flow checkout --depth 4 --max-bytes 6000
+code-graph --root examples/query-demo flow validate_payment --direction incoming
+```
+
+Use the same arguments with MCP `graph_flow`.
+
+```json
+{"query":"checkout","direction":"outgoing","depth":4,"limit":30,"max_bytes":6000}
+```
+
+1. Start with an exact case-sensitive name, qualified name or node ID. For a duplicate name, use `graph_search` and select an ID by file. A matching C/C++ implementation takes precedence over its prototypes.
+2. Follow `edges` by matching `source` and `target` to node IDs. A type seed first lists members via `contains`. This costs one hop. Traversal uses `calls`, `constructs`, `renders` and, by default, the [inferred links](#links) below. Incoming traversal preserves the original edge orientation.
+3. Use the edge file and line for the call site and the node file and line for the declaration. Request bodies with `graph_read`. Nodes appear once in breadth-first order. The order describes distance from the entry, not runtime scheduling.
+4. External and ambiguous branches stop. Search candidate IDs or inspect the call site. For a truncated response, resume at a returned node ID. Defaults are three hops, 30 nodes and 12,000 bytes. Allowed depth is 1–12. Increase depth explicitly for deeper calls even when the requested radius fits.
+
+Resolution uses syntax and simple type hints. Web languages share a symbol pool, as do C/C++ and C#/Razor within their respective families. Runtime dispatch, reflection, DI, arbitrary dynamic calls and transport boundaries require source verification. Embedded parsing covers ordinary JS/TS script blocks and Razor C# declaration blocks. Mixed markup inside C# and custom preprocessors may require manual inspection. SQL patterns cover CALL/EXEC and common table references. Inspect the original SQL for batch boundaries and dynamic statements.
+
+An `import_candidate` is a single indexed match for an explicit binding. Supported cases include Python module and relative imports, relative JS/TS exports and named re-exports, Java/Kotlin package imports, C# aliases and Go directory suffixes. Missing matches stop the branch. Verify local shadowing, wildcard exports, dynamic imports and package configuration in source.
+
+<a id="imports"></a>
+
+### Check a cross-file call
+
+Use `code-graph context ENTRY --direction outgoing --relations calls` for a single hop. Replace `ENTRY` with the caller's exact name. Check the target file and the edge's `resolution`. Run `code-graph flow ENTRY --compact` to continue.
+
+| Source evidence | How to verify the target |
+| --- | --- |
+| Rust `use crate::db::{Store as Writer, flush}` | Check `src/db.rs` or `src/db/mod.rs`. File-level imports use conventional module paths, without Cargo or inline module expansion. |
+| PHP `use Lib\Store as DB` | Check the declared namespace. Static calls and typed parameters use the alias. Use one namespace per file. |
+| Swift `import func Lib.save` or `Lib.Store.flush()` with `import Lib` | The parent directory of the declaration is treated as the module name. Verify the build target. |
+| Ruby `require_relative "lib/db"` or Bash `source ./lib/db.sh` | Literal top-level loads prioritize matching declarations in the loaded file. Paths are relative to the script. Check the working directory for Bash. |
+| Go `s *other.Store` | Check the imported directory for `Store.Save`. Local receiver methods may be in another file in the same directory. |
+| Vue/Svelte `import Item from "./Card.vue"` | Follow the `renders` edge from `<Item/>` to the imported component. |
+| SQL `EXEC billing.save` | A missing qualified procedure stays unresolved even when `archive.save` exists. |
+
+### Fit more of the flow into a small response
+
+```sh
+code-graph --root examples/flow-demo build
+code-graph --root examples/flow-demo flow checkout --depth 8 --compact --max-bytes 2400
+```
+
+With MCP rooted at `examples/flow-demo`, call `graph_build`, then `graph_flow` with `{"query":"checkout","depth":8,"compact":true,"max_bytes":2400}`.
+
+Read each row using `node_columns` or `edge_columns`. For example, `source_index: 0` points to the first node. File indices refer to `files` and can be null. All indices start at zero. Use the full node ID to resume a branch. `candidates_by_edge_index` lists candidate IDs for ambiguous edges. When space runs out, the response can omit extra edges between visited nodes or trim distant nodes and sets `truncated` to true.
+
+<a id="links"></a>
+
+## Follow registrations and transport links
+
+Use the [cross-language sample](../examples/flow-demo/) as your MCP root. Build once, then call `graph_path` with these arguments.
+
+```json
+{"source":"checkout","target":"ReceiptConsumer.PrintReceipt","directed":true,"relations":["calls","http","handles","dispatches","publishes"]}
+```
+
+The ordered edges give one site for each hop. To explore all branches, call `graph_flow` with `{"query":"checkout","depth":8}`. Set `include_hints` to false or pass CLI `flow --no-hints` to exclude the integration relations below. SQL syntax hints can still appear in ordinary calls.
+
+| Edge | Static evidence | What to verify |
+| --- | --- | --- |
+| `http` | Same verb and literal path from fetch, Axios, Python requests/httpx or HttpClient to a route | Service host, prefix and deployment environment |
+| `handles` | Named or inline JS/TS handler, Python decorator, C# MapVerb or controller attribute, event callback or Consume method | Registration scope and middleware |
+| `binds` | C# AddScoped, AddTransient or AddSingleton with two explicit generic types | Active registration and service lifetime |
+| `dispatches` | Matching member of a registered implementation, or a same-name member on a derived type | `di_hint` cites registration, `override_hint` cites inheritance. Check overrides and overloads. |
+| `publishes` | Literal topic with emit/publish and on/subscribe, or C# Publish(new Event()) with ConsumeContext&lt;Event&gt; | Broker, consumer group and delivery rules |
+| `reflects` | Python getattr with a literal method on a known type or C# typeof(T).GetMethod with a literal followed by Invoke | Type identity, method visibility and parameters |
+
+Use `graph_context` on `IOrders` with `relations: ["binds"]` to inspect the type registration. The method flow follows `dispatches`. For a duplicate path or topic, inspect each candidate ID separately. The graph conservatively stops at multiple registrations, including possible fan-out. It matches paths and topics within the indexed workspace, without host or broker identity. Dynamic URLs, interpolated paths, middleware rewrites, runtime configuration and unrecognized framework conventions may leave links missing. The index stores recognized literal paths and topic names locally.
