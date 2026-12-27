@@ -257,6 +257,7 @@ class Extractor:
         bindings = {}
         for item in walk(root):
             if item.type not in {'variable_declarator', 'parameter', 'formal_parameter', 'required_parameter',
+                                 'simple_parameter', 'parameter_declaration',
                                  'public_field_definition', 'property_declaration', 'field_definition'}:
                 continue
             var = item.child_by_field_name('name') or item.child_by_field_name('pattern')
@@ -267,7 +268,11 @@ class Extractor:
             if created and (not declared or raw(declared) == 'var'):
                 declared = created.child_by_field_name('type') or created.child_by_field_name('constructor')
             if declared and var:
-                bindings[owner(item)[0], raw(var)] = raw(declared).lstrip(': ').rstrip('?')
+                variable = raw(var).lstrip('$') if language == 'php' else raw(var)
+                declared_type = raw(declared).lstrip(': ').rstrip('?')
+                if language == 'go':
+                    declared_type = declared_type.lstrip('*')
+                bindings[owner(item)[0], variable] = declared_type
 
         def typed_target(item, target):
             receiver, dot, member = target.removeprefix('this.').rpartition('.')
@@ -287,8 +292,12 @@ class Extractor:
             if item.type == 'export_statement':
                 imports.record_export(self, item, raw, file, line)
             elif item.type in languages.CALLS:
+                if language in {'ruby', 'bash'} and parent == file_id and imports.script_load(
+                        self, item, raw, file, file_id, language, line):
+                    continue
                 callee = item.child_by_field_name(languages.CALLS[item.type])
-                receiver = item.child_by_field_name('object') or item.child_by_field_name('receiver')
+                receiver = (item.child_by_field_name('object') or item.child_by_field_name('receiver')
+                            or item.child_by_field_name('scope'))
                 name = raw(callee)
                 if receiver and re.fullmatch(r'[\w$]+', raw(receiver)):
                     name = raw(receiver).lstrip('$') + '.' + name
@@ -311,7 +320,8 @@ class Extractor:
                     target_text = raw(members[-1]) if members else ''
                 self.reference(parent, typed_target(item, target_text), 'constructs' if item.type in {'object_creation_expression', 'new_expression'} else 'calls', file, line, item.start_point.column)
             elif item.type in {'using_directive', 'import_statement', 'import_spec', 'import_declaration',
-                               'import', 'package_declaration', 'package_header'}:
+                               'import', 'package_declaration', 'package_header', 'use_declaration',
+                               'namespace_definition', 'namespace_use_clause'}:
                 imports.record(self, item, raw, file, file_id, language, line)
             elif item.type in languages.BASES:
                 if item.type == 'class_heritage' and any(c.type in languages.BASES for c in item.named_children):
@@ -346,6 +356,10 @@ class Extractor:
             if family in {'go', 'rust'} and '.' in node.get('qualified', ''):
                 container = node['qualified'].rsplit('.', 1)[0]
                 types = [n for n in declarations[family, container] if n['kind'] in languages.TYPES]
+                if family == 'go':
+                    types = [n for n in types if Path(n['file']).parent == Path(node['file']).parent]
+                elif len(types) > 1:
+                    types = [n for n in types if n['file'] == node['file']]
                 if len(types) == 1 and types[0]['kind'] == 'struct':
                     self.edge(types[0]['id'], node['id'], 'contains', node['file'], node['line'],
                               resolution='unique_syntax_candidate')
@@ -361,13 +375,25 @@ class Extractor:
                 candidates = declarations.get((family, simple), [])
                 if relation in {'inherits', 'constructs'}:
                     candidates = [n for n in candidates if n['kind'] in languages.TYPES]
+                if family == 'go' and imported is None:
+                    # Receivers can have methods in a separate file of the same package.
+                    candidates = [n for n in candidates if Path(n['file']).parent == Path(file).parent]
                 scope = by_id[owner].get('qualified', '').rpartition('.')[0]
                 scoped = [n for n in candidates if scope and n.get('qualified') == scope + '.' + simple
                           and target in {simple, 'self.' + simple, 'this.' + simple, 'cls.' + simple}]
                 qualified = [n for n in candidates if '.' in target and
                              (n.get('qualified') == target or n.get('qualified', '').endswith('.' + target))]
+                if family == 'rust' and target.startswith(('self.', 'Self.')):
+                    scoped = [n for n in candidates if n['file'] == file and n.get('qualified') == scope + '.' + simple]
                 local = [n for n in candidates if n['file'] == file]
                 candidates = scoped or qualified or local or candidates
+                if family == '.sql' and '.' in target:
+                    # Never silently redirect an explicit schema to a namesake.
+                    candidates = qualified
+                if relation == 'calls' and file in modules.loaded and not any(n['file'] == file for n in candidates):
+                    loaded = [n for n in candidates if n['file'] in modules.loaded[file]]
+                    if loaded:
+                        imported = loaded
                 if imported is not None:
                     candidates = imported
                     if relation in {'inherits', 'constructs'}:

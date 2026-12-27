@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trace Rust grouped imports, PHP namespace aliases, Swift module paths, Ruby and Bash local loads, and Vue/Svelte component aliases. Scope Go receiver methods by directory and honor explicit SQL schemas.
+
 - Narrow call targets using explicit imports in Python, JavaScript, TypeScript, Java, Kotlin, Go and C#. Recompute targets on incremental builds.
 - Add optional compact rows to `flow --compact` and MCP `graph_flow` with shared paths, node IDs and source locations.
 

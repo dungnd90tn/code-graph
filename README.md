@@ -175,11 +175,11 @@ Only changed files are parsed again. Unchanged declaration and reference fragmen
 | C / C++ | Tree-sitter classes, structs, function prototypes and definitions, methods, inheritance, calls and `#include` edges. [VC11 and ANSI settings](docs/cpp.md) |
 | C# | tree-sitter declarations, methods/properties, calls, construction, imports, inheritance; basic EF `DbSet` hints |
 | JavaScript / JSX / TypeScript / TSX | tree-sitter declarations, arrow functions, calls, construction, imports, type/inheritance hints |
-| Go / Rust | Structs, functions, Go receivers, Rust impl methods, traits and call sites |
-| Java / Kotlin / Swift | Named types, methods, functions, base-type hints and calls |
-| Ruby / PHP | Classes, methods, explicit calls and base-type hints |
-| Bash / shell | Named functions and command calls in `.sh` and `.bash` |
-| Vue / Svelte | Component tags, functions and calls in JS/TS script blocks |
+| Go / Rust | Structs, functions, Go pointer receivers, Rust impl methods, grouped `use` imports and call sites |
+| Java / Kotlin / Swift | Named types, methods, functions, base-type hints, calls and Swift module-qualified imports |
+| Ruby / PHP | Classes, methods, explicit calls, Ruby `require_relative`, PHP namespace aliases and typed parameters |
+| Bash / shell | Named functions and commands in `.sh` and `.bash`, literal relative `source` and `.` paths |
+| Vue / Svelte | Component tags, default import aliases, functions and calls in JS/TS script blocks |
 | Razor / CSHTML | Components, tags and methods in C# `@code` or `@functions` blocks |
 | SQL | `CREATE TABLE/VIEW/FUNCTION/PROCEDURE` declarations, CALL/EXEC and table references using syntax patterns |
 | Markdown / MDX / RST / text / HTML | File/section inventory, headings, bounded body vocabulary; HTML text excludes script/style bodies |

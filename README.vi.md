@@ -99,6 +99,8 @@ Các cạnh là bằng chứng cú pháp; không khẳng định runtime dispatc
 
 ![Kiến trúc: parse file thay đổi, tái dùng file không đổi, resolve toàn cục và xuất context theo ngân sách](docs/assets/architecture.svg)
 
+Graph có thể phân biệt các hàm trùng tên qua `use` của Rust, namespace PHP, module Swift, kiểu con trỏ Go và alias component Vue/Svelte. Với Ruby và Bash, graph ưu tiên tệp nạp bằng đường dẫn tương đối cố định. Xem [phạm vi và giới hạn từng ngôn ngữ](docs/querying.vi.md#imports).
+
 Build chỉ parse lại file thêm/sửa, tái dùng fragment của file không đổi và phân giải lại toàn bộ quan hệ. Khi thêm/xóa declaration, các cạnh của file không đổi vẫn cập nhật đúng. Build không có thay đổi giữ nguyên generation. Kết quả có `parsed_files`, `reused_files`, `removed_files`; `build --full` buộc parse toàn bộ. Snapshot SQLite vẫn được xuất bản đầy đủ sau mỗi thay đổi.
 
 ```sh

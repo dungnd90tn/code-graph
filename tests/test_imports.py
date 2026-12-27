@@ -118,3 +118,91 @@ function other(){ hidden(); }''')
                 self.service.build()
                 entry = self.service.search('entry', path_prefix='Api.' + ext)['nodes'][0]
                 self.check_target(entry['id'], 'first/Store.' + ext)
+
+    @unittest.skipUnless(importlib.util.find_spec('tree_sitter_rust'), 'install .[parsers]')
+    def test_rust_grouped_imports_and_methods(self):
+        for folder in ('db', 'archive'):
+            self.put(f'pkg/src/{folder}/mod.rs', 'pub struct Store {} impl Store {pub fn save(){}} pub fn flush(){}')
+        self.put('pkg/src/api.rs', '''use crate::db::{Store as Writer, flush};
+use super::db as data;
+fn entry(){Writer::save();}
+fn direct(){crate::db::flush();}
+fn via_alias(){data::flush();}
+fn named(){flush();}''')
+        self.service.build()
+        for name in ('entry', 'direct', 'via_alias', 'named'):
+            self.check_target(name, 'pkg/src/db/mod.rs')
+        store = self.service.search('Store', path_prefix='pkg/src/db')['nodes'][0]
+        self.assertEqual(self.service.flow(store['id'])['nodes'][1]['qualified'], 'Store.save')
+
+    @unittest.skipUnless(importlib.util.find_spec('tree_sitter_php'), 'install .[parsers]')
+    def test_php_namespaced_imports(self):
+        for folder in ('Lib', 'Archive'):
+            self.put(folder + '/store.php', f'<?php namespace {folder}; class Store {{ function save(){{}} }} function flush(){{}}')
+        self.put('api.php', r'''<?php namespace App;
+use Lib\Store as DB;
+use function Lib\flush as write;
+function entry(){DB::save();}
+function typed(DB $db){$db->save();}
+function create(){new DB();}
+function named(){write();}''')
+        self.service.build()
+        for name in ('entry', 'typed', 'create', 'named'):
+            self.check_target(name, 'Lib/store.php')
+
+    @unittest.skipUnless(importlib.util.find_spec('tree_sitter_swift'), 'install .[parsers]')
+    def test_swift_module(self):
+        for folder in ('Lib', 'Archive'):
+            self.put('Sources/' + folder + '/store.swift', 'func save(){}\nclass Store { static func flush(){} }')
+        self.put('Sources/App/api.swift', 'import func Lib.save\nimport Lib\nfunc entry(){save()}\nfunc other(){Lib.Store.flush()}')
+        self.service.build()
+        for name in ('entry', 'other'):
+            self.check_target(name, 'Sources/Lib/store.swift')
+
+    def test_script_local_loads(self):
+        for grammar, ext, load, body, call in [
+            ('ruby', 'rb', 'require_relative "lib/db"', 'class Db\n def self.save()\n end\nend', 'def submit\n Db.save()\nend'),
+            ('bash', 'sh', 'source ./lib/db.sh', 'save(){ echo done; }', 'run(){ save; }'),
+        ]:
+            if not importlib.util.find_spec('tree_sitter_' + grammar):
+                continue
+            with self.subTest(language=grammar):
+                for folder in ('lib', 'archive'):
+                    self.put(f'app/{folder}/db.{ext}', body)
+                self.put('app/main.' + ext, load + '\n' + call)
+                self.service.build()
+                self.check_target('submit' if ext == 'rb' else 'run', 'app/lib/db.' + ext)
+
+    @unittest.skipUnless(importlib.util.find_spec('tree_sitter_javascript'), 'install .[parsers]')
+    def test_component_alias(self):
+        for ext in ('vue', 'svelte'):
+            self.put('ui/Card.' + ext, '<p>Card</p>')
+            self.put('archive/Card.' + ext, '<p>Other</p>')
+            self.put('Page' + ext + '.' + ext, f'<script>import Item from "./ui/Card.{ext}";</script><Item/>')
+            self.service.build()
+            self.check_target('Page' + ext, 'ui/Card.' + ext)
+
+    @unittest.skipUnless(importlib.util.find_spec('tree_sitter_go'), 'install .[parsers]')
+    def test_go_receiver_and_imported_pointer(self):
+        for folder in ('a', 'b'):
+            self.put(folder + '/types.go', f'package {folder}\ntype Store struct{{}}\n')
+            self.put(folder + '/methods.go', f'package {folder}\nfunc (s *Store) Save(){{}}\n')
+        self.put('a/api.go', '''package a
+import other "example.com/app/b"
+func (s *Store) Local(){s.Save()}
+func Remote(s *other.Store){s.Save()}
+''')
+        self.service.build()
+        self.check_target('Remote', 'b/methods.go')
+        self.assertEqual(self.service.flow('Store.Local')['nodes'][1]['file'], 'a/methods.go')
+        store = self.service.search('Store', path_prefix='a/types.go')['nodes'][0]
+        self.assertEqual({n['file'] for n in self.service.flow(store['id'])['nodes']},
+                         {'a/types.go', 'a/api.go', 'a/methods.go'})
+
+    def test_sql_missing_schema_does_not_call_other_procedure(self):
+        self.put('app.sql', 'CREATE PROCEDURE svc.run AS EXEC billing.save;\nGO\nCREATE PROCEDURE archive.save AS SELECT 1;')
+        self.service.build()
+        self.assertEqual(self.service.flow('svc.run')['nodes'][1]['kind'], 'external')
+        self.put('billing.sql', 'CREATE PROCEDURE billing.save AS SELECT 1;')
+        self.service.build()
+        self.assertEqual(self.service.flow('svc.run')['nodes'][1]['file'], 'billing.sql')

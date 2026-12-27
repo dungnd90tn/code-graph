@@ -254,6 +254,22 @@ Resolution uses syntax and simple type hints. Web languages share a symbol pool,
 
 An `import_candidate` is a single indexed match for an explicit binding. Supported cases include Python module and relative imports, relative JS/TS exports and named re-exports, Java/Kotlin package imports, C# aliases and Go directory suffixes. Missing matches stop the branch. Verify local shadowing, wildcard exports, dynamic imports and package configuration in source.
 
+<a id="imports"></a>
+
+### Check a cross-file call
+
+Use `code-graph context ENTRY --direction outgoing --relations calls` for a single hop. Replace `ENTRY` with the caller's exact name. Check the target file and the edge's `resolution`. Run `code-graph flow ENTRY --compact` to continue.
+
+| Source evidence | How to verify the target |
+| --- | --- |
+| Rust `use crate::db::{Store as Writer, flush}` | Check `src/db.rs` or `src/db/mod.rs`. File-level imports use conventional module paths, without Cargo or inline module expansion. |
+| PHP `use Lib\Store as DB` | Check the declared namespace. Static calls and typed parameters use the alias. Use one namespace per file. |
+| Swift `import func Lib.save` or `Lib.Store.flush()` with `import Lib` | The parent directory of the declaration is treated as the module name. Verify the build target. |
+| Ruby `require_relative "lib/db"` or Bash `source ./lib/db.sh` | Literal top-level loads prioritize matching declarations in the loaded file. Paths are relative to the script. Check the working directory for Bash. |
+| Go `s *other.Store` | Check the imported directory for `Store.Save`. Local receiver methods may be in another file in the same directory. |
+| Vue/Svelte `import Item from "./Card.vue"` | Follow the `renders` edge from `<Item/>` to the imported component. |
+| SQL `EXEC billing.save` | A missing qualified procedure stays unresolved even when `archive.save` exists. |
+
 ### Fit more of the flow into a small response
 
 ```sh

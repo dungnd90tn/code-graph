@@ -226,6 +226,22 @@ Các ngôn ngữ web dùng chung nhóm symbol. C/C++ và C#/Razor mỗi cặp c�
 
 Khi một import tường minh khớp duy nhất một đích trong index, cạnh có nhãn `import_candidate`. Graph nhận diện import module và đường dẫn tương đối của Python, export và re-export theo tên qua đường dẫn tương đối của JS/TS, import theo package của Java/Kotlin, alias C# và phần cuối đường dẫn thư mục Go. Nhánh dừng nếu không tìm thấy đích của import đã nhận diện. Cần kiểm tra source khi tên bị biến cục bộ che khuất, export dùng `*`, import động hoặc có cấu hình package riêng.
 
+<a id="imports"></a>
+
+### Kiểm tra lời gọi giữa các tệp
+
+Thay `ENTRY` bằng tên chính xác của hàm gọi. Chạy `code-graph context ENTRY --direction outgoing --relations calls` để xem một bước. Đối chiếu tệp đích và `resolution` trên cạnh rồi dùng `code-graph flow ENTRY --compact` để lần tiếp.
+
+| Dấu hiệu trong source | Cách kiểm tra đích |
+| --- | --- |
+| Rust `use crate::db::{Store as Writer, flush}` | Kiểm tra `src/db.rs` hoặc `src/db/mod.rs`. Graph dùng quy ước đường dẫn cho import cấp tệp, chưa đọc cấu hình Cargo hay mở rộng module nội tuyến. |
+| PHP `use Lib\Store as DB` | Đối chiếu namespace khi gọi static hoặc qua tham số có kiểu. Hỗ trợ một namespace mỗi tệp. |
+| Swift `import func Lib.save` hoặc `Lib.Store.flush()` với `import Lib` | Graph lấy tên thư mục chứa khai báo làm tên module. Kiểm tra lại cấu hình build. |
+| Ruby `require_relative "lib/db"` hoặc Bash `source ./lib/db.sh` | Graph ưu tiên khai báo trong tệp nạp ở cấp ngoài cùng với đường dẫn cố định tính từ thư mục script. Với Bash, kiểm tra thư mục làm việc lúc chạy. |
+| Go `s *other.Store` | Tìm `Store.Save` trong thư mục import. Method của kiểu cục bộ có thể nằm ở tệp khác trong cùng thư mục. |
+| Vue/Svelte `import Item from "./Card.vue"` | Theo cạnh `renders` từ `<Item/>` đến component đã import. |
+| SQL `EXEC billing.save` | Khi thiếu procedure tương ứng, graph giữ trạng thái chưa xác định dù có `archive.save`. |
+
 ### Lấy thêm bước trong cùng ngân sách
 
 ```sh
